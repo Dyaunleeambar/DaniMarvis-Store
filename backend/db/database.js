@@ -51,14 +51,22 @@ class Statement {
 export { transaccion };
 
 export function saveDB() {
+  const tmpPath = `${DB_PATH}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const data = db.export();
-    const tmpPath = DB_PATH + '.tmp';
     fs.writeFileSync(tmpPath, Buffer.from(data));
-    // rename es atómico en la mayoría de filesystems (Windows usa MOVEFILE_REPLACE_EXISTING)
     fs.renameSync(tmpPath, DB_PATH);
   } catch (err) {
-    console.error('[DB] Error al guardar:', err.message);
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch (cleanupError) {
+      console.error('[DB] No se pudo limpiar el archivo temporal:', cleanupError.message);
+    }
+    const bloqueo = ['EPERM', 'EACCES', 'EBUSY'].includes(err.code)
+      ? 'Comprueba que no haya otro proceso o herramienta usando la base.'
+      : '';
+    console.error(`[DB] Error al guardar ${DB_PATH}: ${err.message}`, bloqueo);
+    throw err;
   }
 }
 
@@ -99,6 +107,7 @@ export async function initDB() {
   migratePubQueue();
   migratePubAgenda();
   migrateGeneratedImages();
+  migrateSalesExchangeRate();
   migrateCommissionCurrency();
   migrateWarrantyRules();
   migrateWarrantyEnd();
@@ -655,6 +664,13 @@ function migrateCommissionCurrency() {
   try {
     db.exec("ALTER TABLE sales ADD COLUMN commission_currency TEXT DEFAULT 'USD'");
   } catch (_) {}
+}
+
+function migrateSalesExchangeRate() {
+  const columns = db.prepare("PRAGMA table_info(sales)").all();
+  if (!columns.some(column => column.name === 'exchange_rate')) {
+    db.exec('ALTER TABLE sales ADD COLUMN exchange_rate REAL DEFAULT 61000');
+  }
 }
 
 function migrateFacebookGroups() {

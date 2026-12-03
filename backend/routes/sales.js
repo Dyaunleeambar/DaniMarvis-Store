@@ -167,11 +167,11 @@ router.put('/:id', (req, res) => {
     updated_at = datetime('now')
     WHERE id = ?`).run(
     productId, providerId,
-    client_name, client_phone, client_address,
+    client_name ?? null, client_phone ?? null, client_address ?? null,
     quantity, unit_price, total_amount, commission_amount,
     product ? product.commission_currency : null,
-    commission_paid, delivery_method,
-    delivery_status, notes, sale_date,
+    commission_paid ?? null, delivery_method ?? null,
+    delivery_status ?? null, notes ?? null, sale_date ?? null,
     warrantyEnd,
     req.params.id
   );

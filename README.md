@@ -1180,6 +1180,7 @@ DANIMARVIS_DB=/tmp/prueba.db DANIMARVIS_ENV_PATH=/tmp/prueba.env \
 >
 > - El `db.prepare(...)` **crudo** no persiste y **no falla**. En la app no pasa porque `backend/db/database.js` envuelve las sentencias con un `Statement` propio que hace bind + step. En scripts sueltos, usar `db.run(sql, [params])` y verificar con una lectura después de `db.export()`.
 > - No editar `backend/danimarvis.db` con el servidor vivo: `initDB()` termina en `saveDB()` y reescribe el archivo entero desde memoria.
+> - La base debe tener un solo proceso escritor. Si Windows devuelve `EPERM` al guardar, cierra las otras instancias del servidor o cualquier herramienta que tenga abierta la base y vuelve a iniciar; no borres manualmente el `.db`, el `-wal` ni el `-shm`. El arranque ahora falla explícitamente si no puede persistir los cambios.
 
 **El interruptor maestro** (`publish_config.master.on`) es una llave aparte: mientras esté en `false` no arranca **ninguna** corrida — ni del worker, ni del disparador, ni manual.
 

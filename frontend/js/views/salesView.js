@@ -516,7 +516,7 @@ window._openSaleForm = function(sale) {
     data.unit_price = parseFloat(data.unit_price) || 0;
     data.total_amount = parseFloat(data.total_amount) || 0;
     data.commission_amount = parseFloat(data.commission_amount) || 0;
-    if ('commission_paid' in data) data.commission_paid = data.commission_paid ? 1 : 0;
+    data.commission_paid = data.commission_paid ? 1 : 0;
 
     try {
       if (sale) {
