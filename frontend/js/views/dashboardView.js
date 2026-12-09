@@ -1,6 +1,8 @@
 import { api } from '../db/api.js';
-import { formatUSD, formatCommission, formatDate, formatDateTime, textoComisiones, ingresosDeVentas } from '../utils/utils.js';
-import { showToast } from '../core/app.js';
+import { formatUSD, formatCommission, formatDate, formatDateTime, textoComisiones, ingresosDeVentas, sumarComisiones } from '../utils/utils.js';
+import { openModal, showToast } from '../core/app.js';
+
+let monthlyDetailsRequest = 0;
 
 function escHtml(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -35,6 +37,7 @@ export async function render(container) {
       : Array.isArray(logsResult?.rows) ? logsResult.rows : [];
     renderDashboard(container, data, scheduledLogs);
     bindWarrantyDismiss(container, data, scheduledLogs);
+    bindMonthlySales(container);
   } catch (err) {
     container.innerHTML = `<div class="empty-state"><h3>Error al cargar</h3><p>${escHtml(err.message)}</p></div>`;
     showToast('Error al cargar dashboard', 'error');
@@ -48,6 +51,101 @@ function countdown(target) {
   const m = Math.floor((ms % 3600000) / 60000);
   if (h > 0) return `${h}h ${m}m`;
   return `${m} min`;
+}
+
+function monthLabel(month) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const label = new Intl.DateTimeFormat('es', { month: 'long', year: 'numeric' })
+    .format(new Date(year, monthNumber - 1, 1));
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function bindMonthlySales(container) {
+  container.querySelectorAll('.dashboard-month').forEach(button => {
+    button.addEventListener('click', () => openMonthlySales(button.dataset.month));
+  });
+}
+
+async function openMonthlySales(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) return;
+
+  const requestId = ++monthlyDetailsRequest;
+  const [year, monthNumber] = month.split('-').map(Number);
+  const startDate = `${month}-01`;
+  const endDate = `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, '0')}T23:59:59.999Z`;
+  const label = monthLabel(month);
+  openModal(`
+    <div data-month-sales="${month}">
+      <div class="modal-header">
+        <h2>Ventas de ${escHtml(label)}</h2>
+        <button class="modal-close" onclick="closeModal()" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="loading-screen" style="position:static;padding:32px"><div class="loading-spinner"></div></div>
+    </div>
+  `, 'modal-content modal-content--wide');
+
+  try {
+    const sales = await api.getSales({ start_date: startDate, end_date: endDate });
+    const modalOverlay = document.getElementById('modal-overlay');
+    const activeMonth = document.querySelector('#modal-content [data-month-sales]')?.dataset.monthSales;
+    if (requestId !== monthlyDetailsRequest || modalOverlay?.classList.contains('hidden') || activeMonth !== month) return;
+
+    const paid = sumarComisiones(sales, true);
+    const pending = sumarComisiones(sales, false);
+    const commissions = textoComisiones({
+      usd: paid.usd + pending.usd,
+      mn: paid.mn + pending.mn,
+    });
+
+    openModal(`
+      <div data-month-sales="${month}">
+        <div class="modal-header">
+          <div>
+            <h2>Ventas de ${escHtml(label)}</h2>
+            <p style="font-size:.82rem;color:var(--text-muted);margin-top:4px">
+              ${sales.length} venta${sales.length === 1 ? '' : 's'} · Comisiones: ${commissions}
+            </p>
+          </div>
+          <button class="modal-close" onclick="closeModal()" aria-label="Cerrar">&times;</button>
+        </div>
+        ${sales.length === 0
+          ? '<div class="empty-state" style="padding:24px"><p>No hay ventas registradas para este mes.</p></div>'
+          : `<div class="table-wrap">
+              <table>
+                <thead><tr><th>Producto</th><th>Cliente</th><th>Total</th><th>Comisión</th><th>Entrega</th><th>Fecha</th></tr></thead>
+                <tbody>
+                  ${sales.map(s => `
+                    <tr>
+                      <td>${escHtml(s.product_name || '—')}</td>
+                      <td>${escHtml(s.client_name || '—')}</td>
+                      <td class="amount">${formatUSD(s.total_amount)}</td>
+                      <td class="amount">${s.delivery_status === 'cancelled' ? '—' : formatCommission(s.commission_amount, s.commission_currency || 'USD')}</td>
+                      <td>${escHtml(s.delivery_status || 'pending')}</td>
+                      <td style="white-space:nowrap">${formatDate(s.sale_date)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>`
+        }
+      </div>
+    `, 'modal-content modal-content--wide');
+  } catch (err) {
+    showToast(`Error al cargar las ventas del mes: ${err.message}`, 'error');
+    const modalOverlay = document.getElementById('modal-overlay');
+    const activeMonth = document.querySelector('#modal-content [data-month-sales]')?.dataset.monthSales;
+    if (requestId === monthlyDetailsRequest && !modalOverlay?.classList.contains('hidden') && activeMonth === month) {
+      openModal(`
+        <div data-month-sales="${month}">
+          <div class="modal-header">
+            <h2>Ventas de ${escHtml(label)}</h2>
+            <button class="modal-close" onclick="closeModal()" aria-label="Cerrar">&times;</button>
+          </div>
+          <div class="empty-state" style="padding:24px"><p>${escHtml(err.message)}</p></div>
+        </div>
+      `, 'modal-content modal-content--wide');
+    }
+  }
 }
 
 function bindWarrantyDismiss(container, data, scheduledLogs) {
@@ -274,16 +372,24 @@ function renderDashboard(container, data, scheduledLogs = []) {
         </div>
         ${monthlySales.length === 0
           ? '<div class="empty-state" style="padding:24px"><p>Aún no hay datos</p></div>'
-          : `<div style="display:flex;align-items:flex-end;gap:8px;height:120px;padding:8px 0">
+          : `<div class="dashboard-month-chart">
               ${monthlySales.slice().reverse().map(m => {
-                const maxRev = Math.max(...monthlySales.map(x => x.revenue));
-                const h = maxRev > 0 ? (m.revenue / maxRev) * 100 : 0;
+                const maxCount = Math.max(...monthlySales.map(x => Number(x.count) || 0));
+                const count = Number(m.count) || 0;
+                const h = maxCount > 0 ? (count / maxCount) * 100 : 0;
+                const commissions = textoComisiones({
+                  usd: Number(m.commissions_usd) || 0,
+                  mn: Number(m.commissions_mn) || 0,
+                });
                 return `
-                  <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
-                    <span style="font-size:.65rem;color:var(--text-muted);font-weight:500">${formatUSD(m.revenue)}</span>
-                    <div style="width:100%;background:var(--bg);border-radius:4px 4px 0 0;height:${h}%;min-height:4px;background:linear-gradient(to top, var(--rose), var(--rose-light));border-radius:4px 4px 0 0;transition:height .5s"></div>
-                    <span style="font-size:.65rem;color:var(--text-muted)">${m.month}</span>
-                  </div>
+                  <button type="button" class="dashboard-month" data-month="${escHtml(m.month)}" aria-label="Ver detalle de ${escHtml(monthLabel(m.month))}: ${count} venta${count === 1 ? '' : 's'}">
+                    <span class="dashboard-month__count">${count} venta${count === 1 ? '' : 's'}</span>
+                    <span class="dashboard-month__axis">
+                      <span class="dashboard-month__bar" style="height:${h}%"></span>
+                    </span>
+                    <span class="dashboard-month__commissions">${commissions}</span>
+                    <span class="dashboard-month__label">${escHtml(m.month)}</span>
+                  </button>
                 `;
               }).join('')}
             </div>`

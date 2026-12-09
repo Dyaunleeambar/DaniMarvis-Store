@@ -410,7 +410,16 @@ app.get('/api/dashboard', (req, res) => {
   const monthlySales = db.prepare(`
     SELECT strftime('%Y-%m', sale_date) as month,
            COUNT(*) as count,
-           SUM(total_amount) as revenue
+           COALESCE(SUM(CASE
+             WHEN COALESCE(delivery_status, '') != 'cancelled'
+               AND (commission_currency = 'USD' OR commission_currency IS NULL)
+             THEN commission_amount ELSE 0
+           END), 0) as commissions_usd,
+           COALESCE(SUM(CASE
+             WHEN COALESCE(delivery_status, '') != 'cancelled'
+               AND commission_currency = 'MN'
+             THEN commission_amount ELSE 0
+           END), 0) as commissions_mn
     FROM sales
     GROUP BY month
     ORDER BY month DESC
