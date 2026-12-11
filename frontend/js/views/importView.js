@@ -835,7 +835,11 @@ function renderResults(container, data, registeredCategories = [], projectProduc
         done++;
         btn.textContent = `Comparando ${done} de ${toAnalyze.length}…`;
         try {
-          const res = await api.importCompareSingleImage({ folder: sourceFolder, filename: image.filename });
+          const res = await api.importCompareSingleImage({
+            folder: sourceFolder,
+            filename: image.filename,
+            provider_id: folderState.providerId,
+          });
           if (res.noReference) {
             folderState.analyzedByFolder['__root__'][image.filename] = [
               { ...image, error: 'Sin productos con imagen de referencia' }

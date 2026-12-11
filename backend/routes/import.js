@@ -437,26 +437,34 @@ function hashSimilarity(chunksA, chunksB) {
   return 1 - diffBits / totalBits;
 }
 
+function referenceProductsForProvider(db, providerId) {
+  const products = db.prepare(
+    `SELECT id, name, category, reference_image
+     FROM products
+     WHERE provider_id = ? AND reference_image IS NOT NULL AND reference_image <> ""`
+  ).all(providerId);
+
+  return products
+    .map(product => ({ ...product, refPath: resolveLocalUpload(product.reference_image) }))
+    .filter(product => product.refPath && product.category);
+}
+
 router.post('/sync-reference-images', async (req, res) => {
-  const { folder } = req.body || {};
+  const { folder, provider_id: providerId } = req.body || {};
   if (!folder || typeof folder !== 'string') {
     return res.status(400).json({ error: 'Indicá la carpeta donde están las imágenes' });
   }
+  if (!providerId || typeof providerId !== 'string') {
+    return res.status(400).json({ error: 'Elegí el proveedor para comparar las imágenes' });
+  }
+  const db = getDB();
+  const provider = db.prepare('SELECT id FROM providers WHERE id = ?').get(providerId);
+  if (!provider) return res.status(404).json({ error: 'Proveedor no encontrado' });
+
   const validated = validateImportFolder(folder);
   if (validated.error) return res.status(400).json({ error: validated.error });
 
-  const db = getDB();
-  const products = db.prepare(
-    'SELECT id, name, category, reference_image FROM products WHERE reference_image IS NOT NULL AND reference_image <> ""'
-  ).all();
-
-  const refProducts = [];
-  for (const p of products) {
-    const refPath = resolveLocalUpload(p.reference_image);
-    if (refPath && p.category) {
-      refProducts.push({ ...p, refPath });
-    }
-  }
+  const refProducts = referenceProductsForProvider(db, providerId);
 
   if (refProducts.length === 0) {
     return res.json({ matches: [], noMatch: [], total: 0, message: 'No hay productos con imagen de referencia y categoría' });
@@ -511,22 +519,12 @@ router.post('/sync-reference-images', async (req, res) => {
 });
 
 // ---------- Comparación individual: una sola imagen contra referencias ----------
-async function compareSingleImage(folder, filename) {
+async function compareSingleImage(folder, filename, providerId) {
   const validated = validateImportFolder(folder);
   if (validated.error) return { error: validated.error };
 
   const db = getDB();
-  const products = db.prepare(
-    'SELECT id, name, category, reference_image FROM products WHERE reference_image IS NOT NULL AND reference_image <> ""'
-  ).all();
-
-  const refProducts = [];
-  for (const p of products) {
-    const refPath = resolveLocalUpload(p.reference_image);
-    if (refPath && p.category) {
-      refProducts.push({ ...p, refPath });
-    }
-  }
+  const refProducts = referenceProductsForProvider(db, providerId);
 
   if (refProducts.length === 0) {
     return { match: null, noReference: true };
@@ -567,11 +565,18 @@ async function compareSingleImage(folder, filename) {
 }
 
 router.post('/compare-single-image', async (req, res) => {
-  const { folder, filename } = req.body || {};
+  const { folder, filename, provider_id: providerId } = req.body || {};
   if (!folder || typeof folder !== 'string' || !filename || typeof filename !== 'string') {
     return res.status(400).json({ error: 'Indicá la carpeta y el nombre de la imagen' });
   }
-  const result = await compareSingleImage(folder, filename);
+  if (!providerId || typeof providerId !== 'string') {
+    return res.status(400).json({ error: 'Elegí el proveedor para comparar las imágenes' });
+  }
+  const db = getDB();
+  const provider = db.prepare('SELECT id FROM providers WHERE id = ?').get(providerId);
+  if (!provider) return res.status(404).json({ error: 'Proveedor no encontrado' });
+
+  const result = await compareSingleImage(folder, filename, providerId);
   if (result.error) return res.status(500).json({ error: result.error });
   res.json({ filename, match: result.match, noReference: result.noReference });
 });
