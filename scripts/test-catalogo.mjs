@@ -61,6 +61,8 @@ console.log('\n1. el generador escribe el catálogo (función real, sin tocar el
   ok('incluye el nombre del producto', leido.includes('Producto de Prueba'));
   ok('incluye el otro producto', leido.includes('Otro Producto'));
   ok('incluye la categoría', leido.includes('Pruebas'));
+  ok('no genera controles editoriales en la página pública', !leido.includes('<label class="catalog-editorial-selector"'));
+  ok('no expone ids internos de productos', !leido.includes('data-product-id='));
 }
 
 console.log('\n2. el cableado de server.js (el bug real: llamarla sin importarla)');

@@ -8,7 +8,7 @@
 // éxito total de un fallo de propagación ni desde la cola ni desde el panel.
 //
 // Ahora el poster manda `lote_estado` y la nota lo refleja: 'no-aplicable' no
-// ensucia, 'ok' lista los grupos, y 'sin-boton'/'sin-grupos' avisan fuerte.
+// ensucia, 'ok' lista los grupos, y los fallos de propagación avisan fuerte.
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,6 +51,17 @@ console.log('\nnotaLote\n');
   ok('sin-grupos: marca ATENCIÓN lote', n.includes('ATENCIÓN lote:'), n);
   ok('sin-grupos: dice cuántos hay en la lista', n.includes('120'), n);
   ok('sin-grupos: dice que salió SOLO en el grupo destino', n.includes('SOLO en el grupo destino'), n);
+}
+{
+  const n = notaLote({ lote_estado: 'sin-busqueda', lote_busqueda: 'Compra Matanzas', lote_grupos: [] });
+  ok('sin-busqueda: avisa que el criterio no se pudo aplicar', n.includes('no se pudo aplicar la búsqueda'), n);
+  ok('sin-busqueda: incluye el criterio', n.includes('Compra Matanzas'), n);
+  ok('sin-busqueda: aclara que solo salió al destino', n.includes('SOLO en el grupo destino'), n);
+}
+{
+  const n = notaLote({ lote_estado: 'sin-coincidencias', lote_busqueda: 'Compra Matanzas', lote_grupos: [] });
+  ok('sin-coincidencias: avisa que el criterio no tuvo resultados', n.includes('no se encontraron grupos'), n);
+  ok('sin-coincidencias: incluye el criterio', n.includes('Compra Matanzas'), n);
 }
 
 // 3. No aplicable (sin imágenes o lote apagado): NO ensucia la nota. Antes

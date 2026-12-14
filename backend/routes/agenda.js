@@ -32,6 +32,14 @@ function parseImages(raw) {
   } catch { return []; }
 }
 
+function parseProductIds(raw, legacyProductId = null) {
+  try {
+    const ids = JSON.parse(raw || '[]');
+    if (Array.isArray(ids)) return [...new Set(ids.filter(id => typeof id === 'string' && id.trim()))];
+  } catch {}
+  return legacyProductId ? [legacyProductId] : [];
+}
+
 /**
  * Agenda de un rango de fechas.
  *
@@ -61,7 +69,7 @@ router.get('/', (req, res) => {
   const toExclusiveIso = new Date(new Date(`${toStr}T00:00:00`).getTime() + 86400000).toISOString();
 
   const pubs = db.prepare(`
-    SELECT p.id, p.product_id, p.product_name, p.publish_text, p.images,
+    SELECT p.id, p.product_id, p.product_ids, p.group_search_query, p.product_name, p.publish_text, p.images,
            p.publication_date, p.created_at, p.sort_order
     FROM publications p
     WHERE p.publication_date >= ? AND p.publication_date < ?
@@ -120,6 +128,8 @@ router.get('/', (req, res) => {
     return {
       id: p.id,
       product_id: p.product_id,
+      product_ids: parseProductIds(p.product_ids, p.product_id),
+      group_search_query: p.group_search_query || '',
       product_name: p.product_name,
       publish_text: p.publish_text,
       images: parseImages(p.images),

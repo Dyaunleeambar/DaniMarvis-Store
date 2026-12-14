@@ -16,6 +16,13 @@ function normGrupo(s) {
     .trim();
 }
 
+function coincideCriterioGrupo(nombre, criterio) {
+  const tokens = normGrupo(criterio).split(' ').filter(Boolean);
+  if (!tokens.length) return true;
+  const grupo = normGrupo(nombre);
+  return tokens.every(token => grupo.includes(token));
+}
+
 // Devuelve los indices a tildar, arranca DESPUES de `desde` y da la vuelta al
 // llegar al final. El wrap importa: la lista de Facebook no es multiplo del
 // lote (173 grupos con lotes de 9 deja un resto de 2), asi que el ultimo lote
@@ -57,4 +64,4 @@ function elegirIndicesLote(items, n, desde) {
   return pedidos;
 }
 
-module.exports = { normGrupo, elegirIndicesLote };
+module.exports = { normGrupo, coincideCriterioGrupo, elegirIndicesLote };

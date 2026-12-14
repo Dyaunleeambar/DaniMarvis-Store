@@ -36,7 +36,13 @@ function base() {
     // en `pc.agenda.lote_desde` mientras corre, y el formulario de Ajustes no lo
     // manda nunca. Por eso el merge de `agenda` no puede reemplazar el objeto
     // entero.
-    agenda: { auto: true, tick_min: 1, lote_desde: 'Compra venta Cárdenas con precio', grupos_por_post: 9 },
+    agenda: {
+      auto: true,
+      tick_min: 1,
+      lote_desde: 'Compra venta Cárdenas con precio',
+      lote_cursors: { 'compra y venta': 'Grupo 9' },
+      grupos_por_post: 9,
+    },
   };
 }
 
@@ -132,6 +138,9 @@ console.log('\n8. `agenda` campo por campo: el cursor de rotación sobrevive');
   ok('el cursor lote_desde sobrevive a un guardado de Ajustes',
     comoLaUi.agenda.lote_desde === 'Compra venta Cárdenas con precio',
     JSON.stringify(comoLaUi.agenda));
+  ok('los cursores por criterio sobreviven a un guardado de Ajustes',
+    comoLaUi.agenda.lote_cursors['compra y venta'] === 'Grupo 9',
+    JSON.stringify(comoLaUi.agenda.lote_cursors));
   ok('grupos_por_post también', comoLaUi.agenda.grupos_por_post === 9);
   ok('y las tres claves que sí mandaron se aplican',
     comoLaUi.agenda.catchup_hours === 24 && comoLaUi.agenda.tick_min === 1);

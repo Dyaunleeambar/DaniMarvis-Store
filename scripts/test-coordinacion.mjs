@@ -47,6 +47,14 @@ console.log('coordinación: cursor de lote');
 ok('arranca vacío', coord.localGetLote() === '');
 coord.localCommitLote('Grupo Zeta');
 ok('el commit persiste', coord.localGetLote() === 'Grupo Zeta');
+coord.localCommitLote('Nevera 9', 'Compra y Venta');
+ok('el cursor por criterio se guarda separado', coord.localGetLote('compra y venta') === 'Nevera 9'
+  && coord.localGetLote() === 'Grupo Zeta');
+coord.localCommitLote('Televisor 3', 'Smart TV');
+ok('cada criterio mantiene su propio cursor', coord.localGetLote('COMPRA Y VENTA') === 'Nevera 9'
+  && coord.localGetLote('smart tv') === 'Televisor 3');
+coord.localCommitLote('Nevera actualizada', 'COMPRA Y VENTA');
+ok('acentos y mayúsculas normalizados al guardar el cursor', coord.localGetLote('Compra y venta') === 'Nevera actualizada');
 
 console.log('coordinación: candado de turno');
 ok('A toma el turno', coord.localClaimTurn('A').ok === true);
@@ -111,6 +119,8 @@ const estadoJson = await estado.json();
 ok('con token responde 200 y dice coordinador', estado.status === 200 && estadoJson.role === 'coordinador');
 ok('GET /lote devuelve el cursor',
   (await (await fetch(base + '/lote', { headers: tok })).json()).lote_desde === 'Grupo Zeta');
+ok('GET /lote devuelve cursor del criterio',
+  (await (await fetch(base + '/lote?criterio=Compra%20y%20venta', { headers: tok })).json()).lote_desde === 'Nevera actualizada');
 const claimHttp = await (await fetch(base + '/turno/claim', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', ...tok },
@@ -140,8 +150,10 @@ ok('cliente GET /lote con token', loteCliente === 'W'
   && ultimo.headers['X-Coord-Token'] === 'token-de-prueba');
 await coord.claimTurn('B');
 ok('cliente POST /turno/claim', ultimo.url.endsWith('/turno/claim') && JSON.parse(ultimo.body).account === 'B');
-await coord.commitLote('Nuevo');
-ok('cliente POST /lote/commit', ultimo.url.endsWith('/lote/commit') && JSON.parse(ultimo.body).ultimo === 'Nuevo');
+await coord.commitLote('Nuevo', 'Smart TV');
+ok('cliente POST /lote/commit conserva criterio',
+  ultimo.url.endsWith('/lote/commit') && JSON.parse(ultimo.body).ultimo === 'Nuevo'
+  && JSON.parse(ultimo.body).criterio === 'Smart TV');
 await coord.advanceDestinos(2);
 ok('cliente POST /destinos/advance', ultimo.url.endsWith('/destinos/advance') && JSON.parse(ultimo.body).k === 2);
 const catCliente = await coord.catalogo();

@@ -95,7 +95,7 @@ function formaProducto(match) {
         id: match.product.id,
         name: match.product.name,
         current_price: match.product.price,
-        visible: !!match.product.catalog_visible,
+        availability_status: match.product.availability_status || 'unknown',
         confidence: Math.round(match.score * 100),
       }
     : null;
@@ -252,7 +252,7 @@ router.post('/analyze', async (req, res) => {
   }
 
   const products = db.prepare(
-    'SELECT id, name, price, category, catalog_visible, stock, images, image_url FROM products WHERE provider_id = ? ORDER BY name'
+    'SELECT id, name, price, category, catalog_visible, availability_status, stock, images, image_url FROM products WHERE provider_id = ? ORDER BY name'
   ).all(provider_id);
   for (const product of products) {
     try { product.images = JSON.parse(product.images || '[]'); } catch { product.images = []; }
@@ -322,13 +322,12 @@ router.post('/discard-image', (req, res) => {
 });
 
 router.post('/apply', (req, res) => {
-  const { provider_id, items, hideAbsent, folder, category } = req.body || {};
+  const { provider_id, items, hideAbsent, inventory_product_ids: inventoryProductIds, folder, category } = req.body || {};
   if (!provider_id) return res.status(400).json({ error: 'Falta el proveedor' });
 
   const db = getDB();
   const applied = [];
   const errors = [];
-  const appliedIds = new Set();
   const appliedByProduct = new Map();
 
   for (const it of items || []) {
@@ -338,25 +337,38 @@ router.post('/apply', (req, res) => {
       errors.push({ product_id: it.product_id, name: it.product_name || '', error: 'Precio inválido' });
       continue;
     }
+    const current = db.prepare('SELECT id FROM products WHERE id = ? AND provider_id = ?')
+      .get(it.product_id, provider_id);
+    if (!current) continue;
     const changed = db.prepare(
-      "UPDATE products SET price = ?, catalog_visible = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?"
-    ).run(val, it.catalog_visible === 0 ? 0 : 1, it.product_id, provider_id);
+      "UPDATE products SET price = ?, availability_status = 'available', updated_at = datetime('now') WHERE id = ? AND provider_id = ?"
+    ).run(val, it.product_id, provider_id);
     if (changed > 0) {
-      appliedIds.add(it.product_id);
       appliedByProduct.set(it.product_id, it);
-      applied.push({ product_id: it.product_id, price: val, name: it.product_name || '', visible: it.catalog_visible !== 0 });
+      applied.push({
+        product_id: it.product_id,
+        price: val,
+        name: it.product_name || '',
+        availability_status: 'available',
+      });
     }
   }
 
-  let hidden = [];
-  if (hideAbsent && appliedIds.size > 0) {
-    const placeholders = Array(appliedIds.size).fill('?').join(',');
+  let unavailable = [];
+  const inventoryIds = Array.isArray(inventoryProductIds)
+    ? [...new Set(inventoryProductIds.filter(id => typeof id === 'string' && id.trim()))]
+    : [];
+  if (hideAbsent && inventoryIds.length > 0) {
+    const placeholders = Array(inventoryIds.length).fill('?').join(',');
+    const categoryFilter = typeof category === 'string' && category.trim();
+    const categoryCondition = categoryFilter ? ' AND category = ?' : '';
     const rows = db.prepare(
-      `SELECT id, name FROM products WHERE provider_id = ? AND catalog_visible = 1 AND id NOT IN (${placeholders})`
-    ).all(provider_id, ...Array.from(appliedIds));
+      `SELECT id, name FROM products WHERE provider_id = ?${categoryCondition} AND availability_status <> 'unavailable' AND id NOT IN (${placeholders})`
+    ).all(provider_id, ...(categoryFilter ? [category.trim()] : []), ...inventoryIds);
     for (const row of rows) {
-      db.prepare("UPDATE products SET catalog_visible = 0, updated_at = datetime('now') WHERE id = ?").run(row.id);
-      hidden.push({ id: row.id, name: row.name });
+      db.prepare("UPDATE products SET availability_status = 'unavailable', updated_at = datetime('now') WHERE id = ? AND provider_id = ?")
+        .run(row.id, provider_id);
+      unavailable.push({ id: row.id, name: row.name, availability_status: 'unavailable' });
     }
   }
 
@@ -382,7 +394,7 @@ router.post('/apply', (req, res) => {
     }
   }
 
-  res.json({ applied, hidden, errors, deleted });
+  res.json({ applied, unavailable, errors, deleted });
 });
 
 // ---------- Comparación visual con imágenes de referencia ----------

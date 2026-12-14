@@ -128,7 +128,7 @@ function dueCandidates({ ignoreSchedule = false } = {}) {
            -- tiene columna de precio — el precio vive en products y se une por
            -- product_id, igual que routes/publications.js. Se aliasea a
            -- product_price porque así lo espera fillTemplateText().
-           p.product_name, pd.price AS product_price
+           p.product_name, p.group_search_query, pd.price AS product_price
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
     LEFT JOIN products pd ON pd.id = p.product_id
@@ -471,7 +471,8 @@ async function runGroupPublish({ runId = null, auto = false, force = false, ids 
         label: item.group_name,
         debug,
         loteN: agendaCfg.grupos_por_post,
-        loteDesde: await getLote(),
+        loteDesde: await getLote(item.group_search_query || ''),
+        loteBusqueda: item.group_search_query || '',
         // Puerto del Chrome de ESTA cuenta: sin esto el poster siempre hablaría
         // con el 9222 del perfil de A aunque la corrida sea de B.
         debugPort: acc.debugPort,
@@ -479,7 +480,10 @@ async function runGroupPublish({ runId = null, auto = false, force = false, ids 
 
       // El cursor avanza SOLO si el lote se tildó de verdad.
       if (resultadoFinal && Array.isArray(resultadoFinal.lote_grupos) && resultadoFinal.lote_grupos.length) {
-        await commitLote(resultadoFinal.lote_grupos[resultadoFinal.lote_grupos.length - 1]);
+        await commitLote(
+          resultadoFinal.lote_grupos[resultadoFinal.lote_grupos.length - 1],
+          item.group_search_query || ''
+        );
       }
 
       const escritura = updateQueue(item, resultadoFinal, effectiveMode, intentosConsumidos);

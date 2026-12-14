@@ -25,7 +25,11 @@ async function request(method, path, body) {
   } catch {
     throw new Error(res.ok ? 'Respuesta inválida del servidor' : `Error del servidor (${res.status})`);
   }
-  if (!res.ok) throw new Error(data.error || 'Error en la solicitud');
+  if (!res.ok) {
+    const error = new Error(data.error || 'Error en la solicitud');
+    error.data = data;
+    throw error;
+  }
   return data;
 }
 
@@ -61,6 +65,10 @@ export const api = {
   createProduct: (data) => request('POST', '/products', data),
   updateProduct: (id, data) => request('PUT', `/products/${id}`, data),
   deleteProduct: (id) => request('DELETE', `/products/${id}`),
+  setCatalogVisibility: (ids, visible) => request('POST', '/products/bulk/catalog-visibility', { ids, visible }),
+  setAvailabilityStatus: (ids, availability_status) =>
+    request('POST', '/products/bulk/availability', { ids, availability_status }),
+  setCatalogSelection: (ids) => request('POST', '/products/catalog-selection', { ids }),
 
   // Providers
   getProviders: () => request('GET', '/providers'),
@@ -197,6 +205,8 @@ export const api = {
 
   // Catalog
   generateCatalog: () => request('POST', '/generate-catalog'),
+  previewCatalog: (ids) => request('POST', '/catalog/preview', { ids }),
+  publishCatalog: () => request('POST', '/catalog/publish'),
   toggleVisibility: (id) => request('PATCH', `/products/${id}/visibility`),
 
   // Exports

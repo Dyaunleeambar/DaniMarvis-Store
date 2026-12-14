@@ -44,7 +44,7 @@ Este sistema permite a un **gestor de ventas**:
 7. **Reglas de garantía automáticas** — asignar texto de garantía por palabra clave según proveedor.
 8. **Generar textos de publicación** con IA (compatible con OpenAI) usando plantillas personalizables.
 9. **Publicar directamente en Facebook e Instagram** mediante la Graph API.
-10. **Generar un catálogo web público** con todos los productos activos, filtros por categoría, búsqueda y botón directo a WhatsApp. Se despliega en GitHub Pages.
+10. **Generar un catálogo web público** con productos activos seleccionados para publicación, filtros por categoría, búsqueda y botón directo a WhatsApp. La disponibilidad del proveedor y la visibilidad editorial son estados independientes.
 11. **Rutinas de página recurrentes** — programar publicaciones automáticas en Página FB con horarios fijos y rotación de productos.
 12. **Dar seguimiento** a entregas y comisiones pendientes.
 13. **Configurar el tipo de cambio** USD → MN para mostrar precios en moneda nacional.
@@ -140,7 +140,7 @@ El modelo de datos vive en `backend/db/database.js`. Las tablas principales son:
 | Tabla | Campos clave | Notas |
 |---|---|---|
 | `providers` | `id`, `name`, `contact`, `phone`, `email`, `commission_rate`, `info`, `notes` | Proveedores de productos |
-| `products` | `id`, `name`, `description`, `category`, `price`, `commission_type`, `commission_value`, `commission_currency`, `warranty`, `provider_id`, `image_url`, `publish_text`, `stock`, `status`, `catalog_visible` | Catálogo de productos. FK → `providers.id` |
+| `products` | `id`, `name`, `description`, `category`, `price`, `commission_type`, `commission_value`, `commission_currency`, `warranty`, `provider_id`, `image_url`, `reference_image`, `publish_text`, `stock`, `status`, `catalog_visible`, `availability_status` | Catálogo de productos. FK → `providers.id` |
 | `sales` | `id`, `product_id`, `provider_id`, `client_name`, `client_phone`, `client_address`, `quantity`, `unit_price`, `total_amount`, `commission_amount`, `commission_paid`, `exchange_rate`, `delivery_method`, `delivery_status`, `warranty_end` | Ventas. FK → `products.id`, `providers.id` |
 | `users` | `id`, `username`, `name`, `password`, `role` | Autenticación (password en scrypt) |
 | `settings` | `id` (CHK=1), `exchange_rate`, `auth_secret`, `publish_config` (JSON) | Configuración global |
@@ -369,11 +369,14 @@ Response: { "user": {...}, "token": "..." }
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/api/products` | Listar productos (filtros: `?category=&status=&provider_id=&q=`) |
+| `GET` | `/api/products` | Listar productos (filtros: `?category=&provider_id=&q=&catalog_visible=&availability_status=`) |
 | `GET` | `/api/products/:id` | Obtener producto por ID |
 | `POST` | `/api/products` | Crear producto |
 | `PUT` | `/api/products/:id` | Actualizar producto |
 | `PATCH` | `/api/products/:id/visibility` | Alternar visibilidad en catálogo público |
+| `POST` | `/api/products/bulk/catalog-visibility` | Mostrar u ocultar un lote de productos del catálogo |
+| `POST` | `/api/products/bulk/availability` | Cambiar disponibilidad de hasta 5000 productos |
+| `POST` | `/api/products/catalog-selection` | Guardar la selección editorial del catálogo |
 | `DELETE` | `/api/products/:id` | Eliminar o archivar producto |
 
 **Campos del producto:**
@@ -391,10 +394,14 @@ Response: { "user": {...}, "token": "..." }
 | `provider_id` | TEXT | ID del proveedor asociado |
 | `images` | TEXT | Array JSON de URLs de imágenes |
 | `image_url` | TEXT | URL de imagen principal (legacy) |
+| `reference_image` | TEXT | Imagen de referencia usada para comparar inventarios |
 | `publish_text` | TEXT | Texto generado para publicación |
 | `catalog_visible` | INTEGER | 1 = visible en catálogo, 0 = oculto |
+| `availability_status` | TEXT | `available`, `unavailable` o `unknown` (valor inicial); disponibilidad informada/verificada del proveedor, independiente del stock y de la visibilidad |
 | `stock` | INTEGER | Cantidad en stock |
 | `status` | TEXT | "active" o "archived" |
+
+`availability_status` no determina si el producto aparece en el catálogo: esa decisión se controla con `catalog_visible`. En **Productos** se puede filtrar por ambos estados, cambiar la disponibilidad desde la tabla y aplicar un cambio a los productos seleccionados que coincidan con los filtros.
 
 ### Proveedores
 
@@ -423,7 +430,7 @@ Response: { "user": {...}, "token": "..." }
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/api/sales` | Listar ventas (filtros: `?delivery_status=&provider_id=&start_date=&end_date=`) |
+| `GET` | `/api/sales` | Listar ventas (filtros: `?delivery_status=&commission_status=&provider_id=&category=&start_date=&end_date=`) |
 | `GET` | `/api/sales/:id` | Obtener venta por ID |
 | `POST` | `/api/sales` | Crear venta (recalcula total y comisión automáticamente) |
 | `PUT` | `/api/sales/:id` | Actualizar venta (recalcula total y comisión) |
@@ -431,6 +438,8 @@ Response: { "user": {...}, "token": "..." }
 | `DELETE` | `/api/sales/:id` | Eliminar venta |
 
 > El backend **recalcula** `total_amount` y `commission_amount` al crear/editar ventas, ignorando los valores enviados por el cliente. La `commission_currency` se toma del producto al momento de crear la venta.
+
+Al editar o eliminar una venta, la lista conserva los filtros vigentes. Si el cambio hace que una venta ya no cumpla esos filtros —por ejemplo, al marcar como pagada una comisión que se estaba filtrando como pendiente— deja de aparecer en los resultados.
 
 ### Categorías
 
@@ -602,6 +611,7 @@ Es el **seguro del publicador**: publica solo lo que ya venció, con límites de
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | `POST` | `/api/generate-catalog` | Regenerar el catálogo HTML estático desde el panel (requiere auth) |
+| `POST` | `/api/catalog/preview` | Generar la vista previa editorial del catálogo con hasta 5000 identificadores |
 | `GET` | `/catalogo` | Ver el catálogo público generado localmente |
 
 ### Respaldos
@@ -716,7 +726,7 @@ El frontend es una **SPA** (Single Page Application) construida con JavaScript v
 | Ruta | Sección | Descripción |
 |------|---------|-------------|
 | `#/dashboard` | Dashboard | Tarjetas con totales, ingresos, comisiones, ventas recientes, top productos, gráfico mensual |
-| `#/products` | Productos | CRUD completo con filtros, gestión de múltiples imágenes, generación de descripciones con IA, texto de publicación, visibilidad en catálogo |
+| `#/products` | Productos | CRUD completo, filtros por proveedor/categoría/disponibilidad/visibilidad, gestión de imágenes, edición rápida de disponibilidad y visibilidad del catálogo |
 | `#/providers` | Proveedores | CRUD con información de contacto, moneda de comisión y conteo de productos |
 | `#/sales` | Ventas | CRUD con cálculo automático de comisiones (USD/MN), seguimiento de entregas y filtros |
 | `#/publications` | Publicaciones | CRUD de publicaciones con texto, imágenes, generación con IA, reordenamiento y publicación directa en Facebook/Instagram |
@@ -812,14 +822,14 @@ Permite generar reportes PDF de productos con personalización completa.
 
 ## Importación / Sincronización OCR
 
-Funcionalidad para actualizar precios y disponibilidad de productos a partir de las imágenes que publica el proveedor (listas de precios en foto).
+Funcionalidad para actualizar precios y disponibilidad de productos a partir de las imágenes que publica el proveedor (listas de precios en foto). Una coincidencia aplicada actualiza el precio y marca el producto como disponible. De forma opcional, se pueden marcar como agotados los productos que no aparecen, siempre que se haya cargado el inventario completo. La visibilidad en el catálogo se controla por separado.
 
 ### Flujo
 
 1. **Configurar** — Elegir proveedor y carpeta donde se guardaron las imágenes (una por producto).
 2. **Analizar** — El sistema lee cada imagen con OCR (tesseract.js), detecta el texto y busca coincidencia con los productos existentes. También detecta precios en USD.
 3. **Revisar** — Para cada imagen se muestra: producto detectado (con % de coincidencia), precio detectado, precio actual y texto OCR. Se puede corregir manualmente.
-4. **Aplicar** — Actualiza precios, define visibilidad en catálogo y elimina de la carpeta las imágenes ya procesadas. Opcionalmente oculta productos del proveedor que no aparecen en la lista.
+4. **Aplicar** — Actualiza precios y marca como disponibles los productos reconocidos; opcionalmente marca como agotados los productos ausentes del inventario completo. La acción de ojo para visibilidad en catálogo es independiente. Las imágenes procesadas se pueden eliminar de la carpeta.
 
 ### Flujo por Vista por Categoría (clasificación de imágenes)
 
@@ -832,6 +842,7 @@ Funcionalidad para actualizar precios y disponibilidad de productos a partir de 
 
 - **OCR en español e inglés** con tesseract.js v7
 - **Coincidencia fuzzy** — Algoritmo de matching que tolera errores de escritura y variaciones en nombres
+- **Filtros del catálogo del proveedor** — Acota la lista por categoría, visibilidad en catálogo, disponibilidad (disponible/agotado/por confirmar) y nombre
 - **Clasificación por categoría** — Comparación local de imágenes con referencias existentes, sin consumir límites de IA de visión
 - **Detección de precios** — Reconoce montos en USD con contexto (distingue precios de especificaciones técnicas)
 - **Creación de productos** — Botón `+` para crear un producto nuevo directamente desde la imagen
@@ -851,9 +862,9 @@ Funcionalidad para actualizar precios y disponibilidad de productos a partir de 
 
 ## Actualización
 
-La sección **Actualización** compara las imágenes del inventario de un proveedor con las imágenes de referencia guardadas en sus productos para proponer cambios de disponibilidad. Analiza la carpeta raíz y sus subcarpetas inmediatas usando comparación perceptual local, sin IA generativa. Las coincidencias claras proponen disponible; las referencias sin coincidencia proponen oculto; los casos ambiguos y productos sin referencia quedan para revisión o sin cambios.
+La sección **Actualización** compara las imágenes del inventario de un proveedor con las imágenes de referencia guardadas en sus productos para proponer cambios de disponibilidad. Analiza la carpeta raíz y sus subcarpetas inmediatas usando comparación perceptual local, sin IA generativa. Las coincidencias claras proponen **Disponible**; los productos con imagen de referencia que no aparece en el inventario completo proponen **Agotado**. Los casos ambiguos y los productos sin imagen de referencia no se modifican automáticamente. Estos cambios no alteran la visibilidad en el catálogo.
 
-La vista previa permite revisar el resultado antes de aplicar. Las actualizaciones aplicadas quedan en el historial y se pueden deshacer; al aplicar o deshacer, el catálogo público se regenera.
+La vista previa permite filtrar y revisar resultados antes de aplicar. Para confirmar, se debe indicar que las imágenes incluyen todo el inventario disponible del proveedor. Las actualizaciones aplicadas quedan en el historial y se pueden deshacer.
 
 ---
 
@@ -905,7 +916,7 @@ Se retiraron los perfiles visuales por proveedor y el antiguo generador de promp
 
 ## Catálogo Público (GitHub Pages)
 
-El sistema genera un **catálogo web estático** con todos los productos activos, ideal para compartir por WhatsApp sin depender del catálogo oficial de Meta (bloqueado para números cubanos +53).
+El sistema genera un **catálogo web estático** con los productos activos cuya visibilidad está habilitada (`catalog_visible = 1`), ideal para compartir por WhatsApp sin depender del catálogo oficial de Meta (bloqueado para números cubanos +53). La disponibilidad (`available`, `unavailable` o `unknown`) es independiente: un producto agotado puede permanecer visible si se decide editorialmente.
 
 ### Características
 
@@ -917,13 +928,17 @@ El sistema genera un **catálogo web estático** con todos los productos activos
 - **Diseño responsive** con soporte modo oscuro automático.
 - **Sin enlaces a competidores** — el catálogo solo dirige a tu WhatsApp.
 - **Control de visibilidad** — cada producto tiene un flag `catalog_visible` para incluirlo/excluirlo del catálogo.
+- **Vista de selección visual** — la sección del panel muestra las tarjetas del catálogo real con controles de selección, sin alterar su diseño público.
+- **Filtros editoriales** — proveedor, disponibilidad, visibilidad guardada y selección del borrador; la vista previa mantiene también la búsqueda y el filtro por categoría del catálogo.
+- **Modo maximizado** — amplía el espacio de la vista previa para revisar más tarjetas a la vez.
 
 ### Cómo generar el catálogo
 
-1. Ve a **Catálogo público** en el panel.
-2. Haz clic en **"Generar catálogo"**.
-3. El servidor genera el HTML en `public-catalog/index.html` y copia las imágenes (conversión automática a WebP).
-4. Para publicarlo en GitHub Pages, haz commit y push de la carpeta `public-catalog/`.
+1. Ve a **Catálogo público** en el panel y usa los filtros para encontrar productos. Para comparar con la publicación actual, filtra por **Visibles actualmente** y **Toda la selección**.
+2. Marca o desmarca los productos en las tarjetas de la vista real del catálogo. **Incluir resultados visibles** y **Excluir resultados visibles** aplican la selección a todas las tarjetas que coincidan con los filtros actuales, incluida la búsqueda/categoría de la vista previa. Los cambios no afectan la disponibilidad.
+3. Pulsa **Guardar selección** para hacer persistentes los cambios: los productos activos no seleccionados quedan ocultos del catálogo. Si hay cambios sin guardar, primero debes guardarlos antes de generar la versión final.
+4. Pulsa **Generar versión para publicar**. El servidor actualiza `public-catalog/index.html` y copia las imágenes (conversión automática a WebP).
+5. Pulsa **Publicar en GitHub Pages** y confirma. El sistema crea un commit y hace push solo de `public-catalog/` a `origin` en la rama configurada, usando las credenciales de Git del equipo. Los demás cambios del proyecto no se incluyen; GitHub Pages se actualiza al terminar su despliegue.
 
 ### Desde la terminal
 
@@ -972,7 +987,7 @@ Programación **recurrente de publicaciones en una Página de Facebook** (no en 
 
 1. **Crear rutina** — En `#/page-routines` se define:
    - **Nombre** identificativo
-   - **Productos** a rotar (lista específica o *"todos los activos"*)
+   - **Productos** a rotar (lista específica o *"todos los publicados y disponibles"*)
    - **Horarios** fijos (formato `HH:MM`, múltiples por día)
    - **Texto base** de la publicación (usa la misma plantilla que Publicaciones)
    - **Formato de imagen**: `1:1` (cuadrado), `4:5` (retrato), `9:16` (stories/reels)
@@ -1487,9 +1502,9 @@ Asocia un producto, genera el texto con IA o escríbelo manualmente, y publica d
 
 ### 8. Generar catálogo público
 ```
-Panel → Catálogo público → Generar catálogo
+Panel → Catálogo público → revisar selección → Guardar selección → Generar versión para publicar
 ```
-El servidor genera un catálogo web estático con todos los productos activos, imágenes y botón de WhatsApp. Luego haz commit y push a GitHub para actualizar GitHub Pages.
+El servidor genera un catálogo web estático con los productos activos seleccionados, imágenes y botón de WhatsApp. La disponibilidad no cambia la selección. Luego haz commit y push a GitHub para actualizar GitHub Pages.
 
 ### 9. Registrar ventas
 ```
@@ -1568,6 +1583,8 @@ En **Configuración** del panel puedes definir una plantilla de texto con placeh
 - [x] Plantilla de publicaciones personalizable
 - [x] Sistema de respaldos (exportar/importar JSON)
 - [x] Control de visibilidad de productos en catálogo público
+- [x] Disponibilidad independiente de visibilidad, con estados disponible/agotado/por confirmar y edición por lote
+- [x] Selección visual de productos para el catálogo público y vista maximizada
 - [x] Lista de características esenciales en tarjeta y modal del catálogo
 - [x] Vista aumentada (lightbox/zoom) con arrastre en el catálogo público
 - [x] Caché offline con IndexedDB

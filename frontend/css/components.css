@@ -913,6 +913,42 @@ tr:hover td { background: rgba(201,132,122,.03); }
   height: 16px;
 }
 
+.catalog-page--focused {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--topbar-h) - 24px);
+  min-height: 0;
+  gap: 8px;
+}
+
+.catalog-page--focused .catalog-focus-hide {
+  display: none !important;
+}
+
+.catalog-page--focused .filter-bar {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.catalog-page--focused .catalog-selection-actions {
+  flex: 0 0 auto;
+  margin: 0 !important;
+}
+
+.catalog-page--focused .catalog-preview-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+
+.catalog-page--focused #catalog-editorial-frame {
+  flex: 1 1 auto;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
 .import-page--focused {
   display: flex;
   flex-direction: column;
@@ -2366,6 +2402,7 @@ tr:hover td { background: rgba(201,132,122,.03); }
   padding: 2px 3px;
   border-radius: 3px;
 }
+.plan-grupo[hidden] { display: none; }
 .plan-grupo:hover { background: #eee7e2; }
 
 /* Grupo que YA tiene una publicación con hora ese día: amarillo claro como

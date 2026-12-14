@@ -68,7 +68,7 @@ export function parsePosterOutput(stdout, { err = null, allText = '' } = {}) {
   };
 }
 
-export function spawnPoster({ groupUrl, messageFile, imageFiles, mode, label, debug = false, loteN = 0, loteDesde = '', debugPort = 0 }) {
+export function spawnPoster({ groupUrl, messageFile, imageFiles, mode, label, debug = false, loteN = 0, loteDesde = '', loteBusqueda = '', debugPort = 0 }) {
   return new Promise((resolve) => {
     // El poster es un proceso hijo: sin el puerto explícito siempre se conecta
     // al 9222 (el Chrome de A). Acá se le pasa el de ESTA cuenta para que la
@@ -107,6 +107,7 @@ export function spawnPoster({ groupUrl, messageFile, imageFiles, mode, label, de
     if (loteN > 1) {
       args.push('--lote-n=' + loteN);
       if (loteDesde) args.push('--lote-desde=' + loteDesde);
+      if (loteBusqueda) args.push('--lote-busqueda=' + loteBusqueda);
     }
     execFile(process.execPath, [POSTER_JS, ...args], { timeout: 660000 }, (err, stdout, stderr) => {
       const parsed = parsePosterOutput(stdout, { err, allText: `${stdout || ''}\n${stderr || ''}` });
@@ -226,6 +227,12 @@ export function notaLote(result) {
   // que solo salieron a un grupo quedaron indistinguibles de un éxito total.
   if (estado === 'sin-boton') {
     return ` | ATENCIÓN lote: el botón "Añadir grupos" no apareció; el post salió SOLO en el grupo destino`;
+  }
+  if (estado === 'sin-busqueda') {
+    return ` | ATENCIÓN lote: no se pudo aplicar la búsqueda "${String(result?.lote_busqueda || '').slice(0, 60)}"; el post salió SOLO en el grupo destino`;
+  }
+  if (estado === 'sin-coincidencias') {
+    return ` | ATENCIÓN lote: no se encontraron grupos para "${String(result?.lote_busqueda || '').slice(0, 60)}"; el post salió SOLO en el grupo destino`;
   }
   if (estado === 'sin-grupos') {
     return ` | ATENCIÓN lote: no se pudo tildar ningún grupo${enLista ? ` de ${enLista}` : ''}; el post salió SOLO en el grupo destino`;

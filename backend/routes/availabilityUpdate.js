@@ -103,7 +103,7 @@ async function analyzeInventory(providerId, folder) {
   if (!inventory.images.length) throw new Error('No se encontraron imágenes en la carpeta ni en sus subcarpetas');
 
   const productRows = db.prepare(`
-    SELECT id, name, category, catalog_visible, reference_image
+    SELECT id, name, category, catalog_visible, availability_status, reference_image
     FROM products WHERE provider_id = ? ORDER BY name
   `).all(providerId);
 
@@ -213,6 +213,7 @@ async function analyzeInventory(providerId, folder) {
       name: product.name,
       category: product.category || '',
       catalog_visible: product.catalog_visible ? 1 : 0,
+      availability_status: product.availability_status || 'unknown',
       reference_image: product.reference_image || '',
       referenceThumbnail: product.thumbnail || '',
       decision,
@@ -231,9 +232,9 @@ async function analyzeInventory(providerId, folder) {
     unmatchedImages,
     products: productResults,
     changes: productResults.filter(product => (
-      product.decision === 'available' && !product.catalog_visible
+      product.decision === 'available' && product.availability_status !== 'available'
     ) || (
-      product.decision === 'unavailable' && product.catalog_visible
+      product.decision === 'unavailable' && product.availability_status !== 'unavailable'
     )),
   };
   return preview;
@@ -342,6 +343,9 @@ router.post('/:batchId/apply', async (req, res) => {
   if (preview.imageErrors?.length || preview.productErrors?.length) {
     return res.status(409).json({ error: 'Hay errores de lectura en imágenes. Corrígelos antes de aplicar la actualización.' });
   }
+  if ((preview.products || []).some(item => !['available', 'unavailable', 'unknown'].includes(item.availability_status))) {
+    return res.status(409).json({ error: 'Esta vista previa pertenece al flujo anterior. Generá una vista previa nueva antes de aplicar.' });
+  }
   try {
     const currentInventory = listInventoryImages(batch.folder);
     if (fingerprintInventory(currentInventory.images) !== preview.inventoryFingerprint) {
@@ -356,18 +360,24 @@ router.post('/:batchId/apply', async (req, res) => {
   try {
     transaccion(db, () => {
       for (const item of changes) {
-        const current = db.prepare('SELECT id, catalog_visible, reference_image FROM products WHERE id = ? AND provider_id = ?').get(item.id, batch.provider_id);
+        const current = db.prepare('SELECT id, availability_status, reference_image FROM products WHERE id = ? AND provider_id = ?').get(item.id, batch.provider_id);
         if (!current) throw new Error(`El producto "${item.name}" ya no pertenece al proveedor`);
-        if (Number(current.catalog_visible) !== Number(item.catalog_visible)) {
-          throw new Error(`El estado de "${item.name}" cambió después del análisis. Generá una vista previa nueva.`);
+        if ((current.availability_status || 'unknown') !== item.availability_status) {
+          throw new Error(`La disponibilidad de "${item.name}" cambió después del análisis. Generá una vista previa nueva.`);
         }
         if ((current.reference_image || '') !== (item.reference_image || '')) {
           throw new Error(`La imagen de referencia de "${item.name}" cambió después del análisis. Generá una vista previa nueva.`);
         }
-        const nextVisible = item.decision === 'available' ? 1 : 0;
-        db.prepare("UPDATE products SET catalog_visible = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?")
-          .run(nextVisible, item.id, batch.provider_id);
-        applied.push({ id: item.id, name: item.name, previous: Number(current.catalog_visible), next: nextVisible });
+        const nextAvailability = item.decision === 'available' ? 'available' : 'unavailable';
+        db.prepare("UPDATE products SET availability_status = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?")
+          .run(nextAvailability, item.id, batch.provider_id);
+        applied.push({
+          id: item.id,
+          name: item.name,
+          field: 'availability_status',
+          previous: current.availability_status || 'unknown',
+          next: nextAvailability,
+        });
       }
       db.prepare(`
         UPDATE availability_update_batches
@@ -389,13 +399,18 @@ router.post('/:batchId/undo', (req, res) => {
   try {
     transaccion(db, () => {
       for (const item of changes) {
-        const current = db.prepare('SELECT catalog_visible FROM products WHERE id = ? AND provider_id = ?').get(item.id, batch.provider_id);
-        if (!current || Number(current.catalog_visible) !== Number(item.next)) {
+        const field = item.field === 'availability_status' ? 'availability_status' : 'catalog_visible';
+        const current = db.prepare(`SELECT ${field} AS state FROM products WHERE id = ? AND provider_id = ?`).get(item.id, batch.provider_id);
+        const matches = field === 'catalog_visible'
+          ? Number(current?.state) === Number(item.next)
+          : (current?.state || 'unknown') === item.next;
+        if (!current || !matches) {
           throw new Error(`El estado de "${item.name}" cambió desde la actualización; no se puede restaurar sin sobrescribirlo`);
         }
       }
       for (const item of changes) {
-        db.prepare("UPDATE products SET catalog_visible = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?")
+        const field = item.field === 'availability_status' ? 'availability_status' : 'catalog_visible';
+        db.prepare(`UPDATE products SET ${field} = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?`)
           .run(item.previous, item.id, batch.provider_id);
       }
       db.prepare("UPDATE availability_update_batches SET status = 'undone', updated_at = datetime('now') WHERE id = ?").run(batch.id);

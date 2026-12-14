@@ -7,6 +7,60 @@ import { advanceDestinos, catalogo, upsertCatalogo } from '../lib/coordination.j
 
 const router = Router();
 
+function getPublicationProductIds(publication) {
+  try {
+    const ids = JSON.parse(publication.product_ids || '[]');
+    if (Array.isArray(ids) && ids.length) return [...new Set(ids.filter(id => typeof id === 'string' && id.trim()))];
+  } catch {}
+  return publication.product_id ? [publication.product_id] : [];
+}
+
+function decoratePublication(publication) {
+  if (!publication) return publication;
+  try { publication.images = JSON.parse(publication.images || '[]'); } catch { publication.images = []; }
+  publication.product_ids = getPublicationProductIds(publication);
+  return publication;
+}
+
+function resolveSelectedProducts(db, body, allowOmitted = false) {
+  body = body && typeof body === 'object' ? body : {};
+  const hasProductIds = Object.prototype.hasOwnProperty.call(body, 'product_ids');
+  const hasLegacyProductId = Object.prototype.hasOwnProperty.call(body, 'product_id');
+  if (!hasProductIds && !hasLegacyProductId) {
+    return allowOmitted ? { omitted: true } : { ids: [], rows: [] };
+  }
+  const value = hasProductIds ? body.product_ids : (body.product_id ? [body.product_id] : []);
+  if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !id.trim())) {
+    return { error: 'La selección de productos no es válida' };
+  }
+  const ids = [...new Set(value.map(id => id.trim()))];
+  if (!ids.length) return { ids, rows: [] };
+
+  const rows = db.prepare(`SELECT id, name FROM products WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  if (rows.length !== ids.length) {
+    return { error: 'Uno o más productos seleccionados ya no existen' };
+  }
+  return { ids, rows };
+}
+
+function productAssociation(ids, rows) {
+  const names = new Map(rows.map(row => [row.id, row.name]));
+  return {
+    product_id: ids.length === 1 ? ids[0] : null,
+    product_ids: JSON.stringify(ids),
+    product_name: ids.length === 1 ? names.get(ids[0]) : ids.length ? `Lote de ${ids.length} productos` : '',
+  };
+}
+
+function resolveGroupSearchQuery(value) {
+  if (value === undefined) return { omitted: true };
+  if (typeof value !== 'string') return { error: 'El criterio de búsqueda debe ser texto' };
+  const query = value.trim();
+  if (query.length > 100) return { error: 'El criterio de búsqueda no puede superar 100 caracteres' };
+  if (/[\u0000-\u001f\u007f]/.test(query)) return { error: 'El criterio de búsqueda contiene caracteres no permitidos' };
+  return { query };
+}
+
 router.get('/', (req, res) => {
   const db = getDB();
   const publications = db.prepare(`
@@ -21,9 +75,7 @@ router.get('/', (req, res) => {
     LEFT JOIN providers pr ON pr.id = pd.provider_id
     ORDER BY p.publication_date DESC, p.sort_order ASC
   `).all();
-  for (const p of publications) {
-    try { p.images = JSON.parse(p.images || '[]'); } catch { p.images = []; }
-  }
+  publications.forEach(decoratePublication);
   res.json(publications);
 });
 
@@ -31,22 +83,21 @@ router.get('/:id', (req, res) => {
   const db = getDB();
   const pub = db.prepare('SELECT * FROM publications WHERE id = ?').get(req.params.id);
   if (!pub) return res.status(404).json({ error: 'Publicación no encontrada' });
-  try { pub.images = JSON.parse(pub.images || '[]'); } catch { pub.images = []; }
-  res.json(pub);
+  res.json(decoratePublication(pub));
 });
 
 router.post('/', (req, res) => {
   const db = getDB();
-  const { product_id, publish_text, images, publication_date } = req.body;
+  const { publish_text, images, publication_date } = req.body;
   if (!publish_text) {
     return res.status(400).json({ error: 'El texto de publicación es obligatorio' });
   }
 
-  let productName = '';
-  if (product_id) {
-    const product = db.prepare('SELECT name FROM products WHERE id = ?').get(product_id);
-    if (product) productName = product.name;
-  }
+  const groupSearch = resolveGroupSearchQuery(req.body?.group_search_query);
+  if (groupSearch.error) return res.status(400).json({ error: groupSearch.error });
+  const selected = resolveSelectedProducts(db, req.body);
+  if (selected.error) return res.status(400).json({ error: selected.error });
+  const association = productAssociation(selected.ids, selected.rows);
 
   const id = uuid();
   const imagesStr = JSON.stringify(images || []);
@@ -58,12 +109,11 @@ router.post('/', (req, res) => {
   const sortOrder = (maxOrder?.m ?? -1) + 1;
 
   db.prepare(
-    'INSERT INTO publications (id, product_id, product_name, publish_text, images, publication_date, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, product_id || null, productName, publish_text, imagesStr, date, sortOrder);
+    'INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, association.product_id, association.product_ids, groupSearch.query || '', association.product_name, publish_text, imagesStr, date, sortOrder);
 
   const created = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
-  try { created.images = JSON.parse(created.images || '[]'); } catch { created.images = []; }
-  res.status(201).json(created);
+  res.status(201).json(decoratePublication(created));
 });
 
 router.put('/:id', (req, res) => {
@@ -71,16 +121,25 @@ router.put('/:id', (req, res) => {
   const existing = db.prepare('SELECT id FROM publications WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Publicación no encontrada' });
 
-  const { product_id, publish_text, images, publication_date } = req.body;
+  const { publish_text, images, publication_date } = req.body;
 
   if (publish_text !== undefined && !publish_text) {
     return res.status(400).json({ error: 'El texto de publicación no puede estar vacío' });
   }
 
-  if (product_id !== undefined) {
-    const product = db.prepare('SELECT name FROM products WHERE id = ?').get(product_id);
-    db.prepare("UPDATE publications SET product_id = ?, product_name = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(product_id || null, product ? product.name : '', req.params.id);
+  const groupSearch = resolveGroupSearchQuery(req.body?.group_search_query);
+  if (groupSearch.error) return res.status(400).json({ error: groupSearch.error });
+  if (!groupSearch.omitted) {
+    db.prepare("UPDATE publications SET group_search_query = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(groupSearch.query, req.params.id);
+  }
+
+  const selected = resolveSelectedProducts(db, req.body, true);
+  if (selected.error) return res.status(400).json({ error: selected.error });
+  if (!selected.omitted) {
+    const association = productAssociation(selected.ids, selected.rows);
+    db.prepare("UPDATE publications SET product_id = ?, product_ids = ?, product_name = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(association.product_id, association.product_ids, association.product_name, req.params.id);
   }
 
   if (publish_text !== undefined) {
@@ -102,8 +161,7 @@ router.put('/:id', (req, res) => {
   }
 
   const updated = db.prepare('SELECT * FROM publications WHERE id = ?').get(req.params.id);
-  try { updated.images = JSON.parse(updated.images || '[]'); } catch { updated.images = []; }
-  res.json(updated);
+  res.json(decoratePublication(updated));
 });
 
 router.patch('/reorder', (req, res) => {
@@ -182,14 +240,13 @@ router.post('/:id/duplicate', (req, res) => {
 
   const id = uuid();
   db.prepare(`
-    INSERT INTO publications (id, product_id, product_name, publish_text, images, publication_date)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(id, orig.product_id, orig.product_name, orig.publish_text,
+    INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text,
     orig.images || '[]', new Date().toISOString());
 
   const copy = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
-  try { copy.images = JSON.parse(copy.images || '[]'); } catch { copy.images = []; }
-  res.status(201).json(copy);
+  res.status(201).json(decoratePublication(copy));
 });
 
 /**
@@ -240,9 +297,9 @@ router.post('/:id/planificar', async (req, res) => {
 
     const id = uuid();
     db.prepare(`
-      INSERT INTO publications (id, product_id, product_name, publish_text, images, publication_date)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, orig.product_id, orig.product_name, orig.publish_text, orig.images || '[]', iso);
+      INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text, orig.images || '[]', iso);
 
     // variant_text e images en blanco/NULL para que el publicador herede el
     // texto y las imágenes de la publicación (COALESCE pq.images, p.images).
@@ -259,8 +316,7 @@ router.post('/:id/planificar', async (req, res) => {
     try { await advanceDestinos(1); } catch { /* si A no responde, el cursor local igual quedó */ }
 
     const copy = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
-    try { copy.images = JSON.parse(copy.images || '[]'); } catch { copy.images = []; }
-    return res.status(201).json({ ...copy, destinos: 1 });
+    return res.status(201).json({ ...decoratePublication(copy), destinos: 1 });
   }
 
   const vivos = db.prepare(`
@@ -272,9 +328,9 @@ router.post('/:id/planificar', async (req, res) => {
 
   const id = uuid();
   db.prepare(`
-    INSERT INTO publications (id, product_id, product_name, publish_text, images, publication_date)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(id, orig.product_id, orig.product_name, orig.publish_text, orig.images || '[]', iso);
+    INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text, orig.images || '[]', iso);
 
   for (const v of vivos) {
     db.prepare(`
@@ -287,8 +343,7 @@ router.post('/:id/planificar', async (req, res) => {
   }
 
   const copy = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
-  try { copy.images = JSON.parse(copy.images || '[]'); } catch { copy.images = []; }
-  res.status(201).json({ ...copy, destinos: vivos.length });
+  res.status(201).json({ ...decoratePublication(copy), destinos: vivos.length });
 });
 
 router.delete('/:id', (req, res) => {

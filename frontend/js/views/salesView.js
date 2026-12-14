@@ -8,6 +8,7 @@ let currentSales = [];
 let currentProducts = [];
 let currentProviders = [];
 let currentCategories = [];
+let currentFilters = {};
 
 function escHtml(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -65,13 +66,14 @@ function warrantyEndFrom(saleDateValue, warranty) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-export async function render(container) {
+export async function render(container, { preserveFilters = false } = {}) {
   currentContainer = container;
+  if (!preserveFilters) currentFilters = {};
   container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-secondary)">Cargando ventas...</div>';
 
   try {
     const [sales, products, providers, categories] = await Promise.all([
-      api.getSales(),
+      api.getSales(currentFilters),
       api.getProducts(),
       api.getProviders(),
       api.getCategories(),
@@ -83,7 +85,7 @@ export async function render(container) {
       ...categories.map(category => category.name),
       ...products.map(product => product.category),
     ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    renderTable(container, sales);
+    renderTable(container, sales, currentFilters);
   } catch (err) {
     container.innerHTML = `<div class="empty-state"><h3>Error</h3><p>${err.message}</p></div>`;
   }
@@ -252,6 +254,7 @@ function renderTable(container, sales, activeFilters = {}) {
       start_date: startFilter.value,
       end_date: endFilter.value,
     };
+    currentFilters = filters;
 
     container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-secondary)">Filtrando...</div>';
     api.getSales(params).then(filtered => {
@@ -528,7 +531,7 @@ window._openSaleForm = function(sale) {
       }
       closeModal();
       refreshSidebarCounts();
-      render(currentContainer);
+      render(currentContainer, { preserveFilters: true });
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -722,7 +725,7 @@ window._deleteSale = async function(id) {
     await api.deleteSale(id);
     showToast('Venta eliminada', 'success');
     refreshSidebarCounts();
-    render(currentContainer);
+    render(currentContainer, { preserveFilters: true });
   } catch (err) {
     showToast(err.message, 'error');
   }

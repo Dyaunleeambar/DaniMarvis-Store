@@ -10,6 +10,10 @@ function escAttr(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
+function availabilityLabel(status) {
+  return status === 'available' ? 'Disponible' : status === 'unavailable' ? 'Agotado' : 'Por confirmar';
+}
+
 let currentContainer = null;
 let currentTab = 'rutinas';
 let productsCache = [];
@@ -83,7 +87,7 @@ async function renderPage(container, silent = false) {
       <div class="page-header">
         <div>
           <h1>Rutinas de Página</h1>
-          <p>Publicación automática en tu Página de Facebook vía API oficial de Meta</p>
+          <p>Publicación automática en tu Página de Facebook vía API oficial de Meta. Solo se promocionan productos marcados como disponibles.</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button class="btn btn--sm btn--secondary" id="rtn-run-now">Agendar ahora</button>
@@ -178,7 +182,7 @@ function renderRoutines(routines) {
             </span>
             <h3 style="margin:0">${escHtml(r.name)}</h3>
             <span style="font-size:.78rem;color:var(--text-muted)">
-              ${(r.products || []).length} producto(s) · ${String(r.times || '').split(',').filter(Boolean).length} horarios · formato ${escHtml(r.format || '4:5')}
+              ${routineProductSummary(r)} · ${String(r.times || '').split(',').filter(Boolean).length} horarios · formato ${escHtml(r.format || '4:5')}
             </span>
             <span style="margin-left:auto;display:flex;gap:6px">
               <button class="btn btn--sm btn--ghost" data-edit="${r.id}">Editar</button>
@@ -188,12 +192,21 @@ function renderRoutines(routines) {
           <div style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;font-size:.8rem">
             <div><div style="color:var(--text-muted)">Horarios</div><div>${escHtml(r.times || '')}</div></div>
             <div><div style="color:var(--text-muted)">Antelación</div><div>${r.lead_minutes} min</div></div>
-            <div><div style="color:var(--text-muted)">Productos</div><div>${(r.products || []).length === 0 ? 'Todos los activos (rotación)' : (r.products || []).length}</div></div>
+            <div><div style="color:var(--text-muted)">Productos</div><div>${(r.products || []).length === 0 ? 'Todos los publicados y disponibles (rotación)' : `${(r.products || []).length} seleccionados`}</div></div>
             <div><div style="color:var(--text-muted)">Último agendado</div><div>${r.last_scheduled ? `${escHtml(r.last_scheduled.product_name)} · ${escHtml(formatDateLite(r.last_scheduled.scheduled_for))} · <span class="badge ${r.last_scheduled.status === 'scheduled' ? 'badge--active' : ''}">${escHtml(r.last_scheduled.status)}</span>` : '—'}</div></div>
           </div>
         </div>
       `).join('')}
     </div>`;
+}
+
+function routineProductSummary(routine) {
+  const selectedIds = routine.products || [];
+  const availableCount = productsCache.filter(product => product.status === 'active'
+    && product.availability_status === 'available'
+    && (selectedIds.length ? selectedIds.includes(product.id) : Number(product.catalog_visible) === 1)).length;
+  const selection = selectedIds.length ? `${selectedIds.length} seleccionado(s)` : 'Todos los publicados';
+  return `${selection} · ${availableCount} disponible(s)`;
 }
 
 function statusBadge(status) {
@@ -531,15 +544,15 @@ function openRoutineModal(routine) {
         <label>Productos</label>
         <div style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:10px;background:var(--bg)">
           <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer">
-            <input type="radio" name="rtn-prod-mode" value="all" ${selected.size === 0 ? 'checked' : ''} /> Todos los productos activos (rotación automática)
+            <input type="radio" name="rtn-prod-mode" value="all" ${selected.size === 0 ? 'checked' : ''} /> Todos los productos publicados y disponibles (rotación)
           </label>
           ${products.map(p => `
             <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer">
-              <input type="checkbox" class="rtn-prod" value="${p.id}" ${selected.has(p.id) ? 'checked' : ''} /> ${escHtml(p.name)}
+              <input type="checkbox" class="rtn-prod" value="${p.id}" ${selected.has(p.id) ? 'checked' : ''} /> ${escHtml(p.name)} <span style="font-size:.72rem;color:var(--text-muted)">· ${availabilityLabel(p.availability_status)}</span>
             </label>
           `).join('')}
         </div>
-        ${products.length === 0 ? '<small style="color:var(--text-muted);font-size:.75rem">No hay productos todavía.</small>' : ''}
+        ${products.length === 0 ? '<small style="color:var(--text-muted);font-size:.75rem">No hay productos todavía.</small>' : '<small style="color:var(--text-muted);font-size:.75rem">Los agotados y por confirmar quedan fuera de las publicaciones automáticas, aunque sigan visibles en el catálogo.</small>'}
       </div>
       <div class="form-group">
         <label>Texto personalizado (opcional)</label>

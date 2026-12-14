@@ -8,6 +8,12 @@ let currentFilter = {};
 let allProducts = [];
 let currentProviders = [];
 let currentCategories = [];
+const selectedProductIds = new Set();
+const availabilityLabels = {
+  available: 'Disponible',
+  unavailable: 'Agotado',
+  unknown: 'Por confirmar',
+};
 
 function categoryOptions(selected = '') {
   return currentCategories.map(c =>
@@ -20,6 +26,7 @@ function filterProducts(products, filter) {
     if (filter.provider && p.provider_id !== filter.provider) return false;
     if (filter.category && p.category !== filter.category) return false;
     if (filter.catalog_visible !== undefined && filter.catalog_visible !== '' && String(p.catalog_visible) !== String(filter.catalog_visible)) return false;
+    if (filter.availability_status && p.availability_status !== filter.availability_status) return false;
     if (filter.q) {
       const q = filter.q.toLowerCase();
       const name = (p.name || '').toLowerCase();
@@ -31,7 +38,9 @@ function filterProducts(products, filter) {
 }
 
 function hasActiveFilter(filter) {
-  return !!(filter.q || filter.provider || filter.category || (filter.catalog_visible !== undefined && filter.catalog_visible !== ''));
+  return !!(filter.q || filter.provider || filter.category
+    || (filter.catalog_visible !== undefined && filter.catalog_visible !== '')
+    || filter.availability_status);
 }
 
 function escHtml(str) {
@@ -57,6 +66,10 @@ export async function render(container) {
       api.getCategories(),
     ]);
     allProducts = products;
+    const existingIds = new Set(products.map(product => product.id));
+    for (const id of selectedProductIds) {
+      if (!existingIds.has(id)) selectedProductIds.delete(id);
+    }
     currentProviders = providers;
     currentCategories = categories;
     renderTable(container, filterProducts(allProducts, currentFilter), providers);
@@ -89,10 +102,40 @@ function renderTable(container, products, providers) {
           ${categoryOptions(currentFilter.category)}
         </select>
         <select id="filter-status" class="form-control form-control--small">
-          <option value="">Todos</option>
+          <option value="">Todos los estados de catálogo</option>
           <option value="1" ${currentFilter.catalog_visible === '1' ? 'selected' : ''}>Visibles (catálogo)</option>
           <option value="0" ${currentFilter.catalog_visible === '0' ? 'selected' : ''}>Ocultos</option>
         </select>
+        <select id="filter-availability" class="form-control form-control--small">
+          <option value="">Toda disponibilidad</option>
+          <option value="available" ${currentFilter.availability_status === 'available' ? 'selected' : ''}>Disponible</option>
+          <option value="unavailable" ${currentFilter.availability_status === 'unavailable' ? 'selected' : ''}>Agotado</option>
+          <option value="unknown" ${currentFilter.availability_status === 'unknown' ? 'selected' : ''}>Por confirmar</option>
+        </select>
+      </div>
+      <small style="display:block;margin:-6px 0 10px;color:var(--text-muted);font-size:.75rem">
+        La disponibilidad describe la oferta del proveedor; “Catálogo” decide si se incluye al generar la próxima versión pública.
+      </small>
+
+      <div id="product-availability-bulk" class="card" style="padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:.82rem;color:var(--text-secondary);margin-right:auto">
+          Cambiar disponibilidad de los ${products.length} producto(s) filtrados:
+        </span>
+        <select id="product-availability-bulk-value" class="form-control form-control--small" aria-label="Nueva disponibilidad para resultados filtrados">
+          <option value="">Selecciona disponibilidad</option>
+          <option value="available">Disponible</option>
+          <option value="unavailable">Agotado</option>
+          <option value="unknown">Por confirmar</option>
+        </select>
+        <button type="button" class="btn btn--sm btn--secondary" id="product-availability-bulk-apply" ${products.length ? '' : 'disabled'}>
+          Aplicar a filtrados
+        </button>
+      </div>
+
+      <div id="product-bulk-actions" class="card" style="padding:10px 14px;display:none;align-items:center;gap:8px;flex-wrap:wrap">
+        <span id="product-selected-count" style="font-size:.82rem;color:var(--text-secondary)"></span>
+        <button type="button" class="btn btn--sm btn--primary" id="product-publish-selected">Publicar seleccionados</button>
+        <button type="button" class="btn btn--sm btn--secondary" id="product-hide-selected">Ocultar seleccionados</button>
       </div>
 
       <div class="card" style="padding:0">
@@ -100,6 +143,7 @@ function renderTable(container, products, providers) {
           <table>
             <thead>
               <tr>
+                <th style="width:36px"><input type="checkbox" id="product-select-visible" aria-label="Seleccionar productos visibles" /></th>
                 <th style="width:40px">#</th>
                 <th>Producto</th>
                 <th>Categoría</th>
@@ -107,15 +151,18 @@ function renderTable(container, products, providers) {
                 <th>Comisión</th>
                 <th>Proveedor</th>
                 <th>Stock</th>
+                <th>Disponibilidad</th>
+                <th>Catálogo</th>
                 <th>Garantía</th>
                 <th style="width:80px"></th>
               </tr>
             </thead>
             <tbody>
               ${products.length === 0
-                ? `<tr><td colspan="9"><div class="empty-state" style="padding:32px"><h3>${filtered ? 'Sin resultados' : 'No hay productos'}</h3><p>${filtered ? 'Prueba con otros filtros o términos de búsqueda' : 'Crea tu primer producto para comenzar'}</p></div></td></tr>`
+                ? `<tr><td colspan="12"><div class="empty-state" style="padding:32px"><h3>${filtered ? 'Sin resultados' : 'No hay productos'}</h3><p>${filtered ? 'Prueba con otros filtros o términos de búsqueda' : 'Crea tu primer producto para comenzar'}</p></div></td></tr>`
                 : products.map((p, i) => `
                   <tr>
+                    <td><input type="checkbox" class="product-select-row" data-product-id="${escAttr(p.id)}" aria-label="Seleccionar ${escAttr(p.name)}" ${selectedProductIds.has(p.id) ? 'checked' : ''} /></td>
                     <td><span style="color:var(--text-muted);font-size:.8rem">${products.length - i}</span></td>
                     <td>
                       <div style="display:flex;align-items:center;gap:10px">
@@ -135,6 +182,14 @@ function renderTable(container, products, providers) {
                     <td><span style="font-size:.82rem">${formatCommission(p.commission_value, p.commission_currency || 'USD')}</span></td>
                     <td><span style="font-size:.82rem">${p.provider_name || '—'}</span></td>
                     <td><span style="font-size:.82rem">${p.stock}</span></td>
+                    <td>
+                      <select class="form-control form-control--small product-availability-select" data-product-id="${escAttr(p.id)}" aria-label="Disponibilidad de ${escAttr(p.name)}">
+                        <option value="available" ${p.availability_status === 'available' ? 'selected' : ''}>Disponible</option>
+                        <option value="unavailable" ${p.availability_status === 'unavailable' ? 'selected' : ''}>Agotado</option>
+                        <option value="unknown" ${(!p.availability_status || p.availability_status === 'unknown') ? 'selected' : ''}>Por confirmar</option>
+                      </select>
+                    </td>
+                    <td><span class="badge badge--${p.catalog_visible ? 'active' : 'archived'}">${p.catalog_visible ? 'Publicado' : 'Oculto'}</span></td>
                     <td><span style="font-size:.82rem">${p.warranty || 'no tiene'}</span></td>
                     <td>
                       <div class="actions-cell">
@@ -173,6 +228,51 @@ function renderTable(container, products, providers) {
   const providerSelect = document.getElementById('filter-provider');
   const catSelect = document.getElementById('filter-category');
   const statusSelect = document.getElementById('filter-status');
+  const availabilitySelect = document.getElementById('filter-availability');
+  const selectVisible = document.getElementById('product-select-visible');
+  const bulkActions = document.getElementById('product-bulk-actions');
+  const selectedCount = document.getElementById('product-selected-count');
+  const publishSelected = document.getElementById('product-publish-selected');
+  const hideSelected = document.getElementById('product-hide-selected');
+  const availabilityBulkValue = document.getElementById('product-availability-bulk-value');
+  const availabilityBulkApply = document.getElementById('product-availability-bulk-apply');
+
+  const updateSelectionControls = () => {
+    const selectedVisible = products.filter(product => selectedProductIds.has(product.id)).length;
+    selectVisible.checked = products.length > 0 && selectedVisible === products.length;
+    selectVisible.indeterminate = selectedVisible > 0 && selectedVisible < products.length;
+    bulkActions.style.display = selectedProductIds.size ? 'flex' : 'none';
+    selectedCount.textContent = `${selectedProductIds.size} producto(s) seleccionado(s)`;
+  };
+  selectVisible.disabled = products.length === 0;
+  selectVisible.addEventListener('change', () => {
+    for (const product of products) {
+      if (selectVisible.checked) selectedProductIds.add(product.id);
+      else selectedProductIds.delete(product.id);
+    }
+    renderTable(currentContainer, filterProducts(allProducts, currentFilter), currentProviders);
+  });
+  container.querySelectorAll('.product-select-row').forEach(checkbox => {
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selectedProductIds.add(checkbox.dataset.productId);
+      else selectedProductIds.delete(checkbox.dataset.productId);
+      updateSelectionControls();
+    });
+  });
+  publishSelected.addEventListener('click', () => setSelectedCatalogVisibility(true));
+  hideSelected.addEventListener('click', () => setSelectedCatalogVisibility(false));
+  availabilityBulkApply.addEventListener('click', () => {
+    if (!availabilityBulkValue.value || !products.length) return;
+    setFilteredAvailability(products, availabilityBulkValue.value, availabilityBulkApply);
+  });
+  container.querySelectorAll('.product-availability-select').forEach(select => {
+    select.addEventListener('change', () => {
+      const product = allProducts.find(item => item.id === select.dataset.productId);
+      if (!product || product.availability_status === select.value) return;
+      setAvailability([product.id], select.value, select);
+    });
+  });
+  updateSelectionControls();
 
   const applyFilters = debounce(() => {
     const searchHadFocus = document.activeElement === searchInput;
@@ -183,6 +283,7 @@ function renderTable(container, products, providers) {
     if (providerSelect.value) currentFilter.provider = providerSelect.value;
     if (catSelect.value) currentFilter.category = catSelect.value;
     if (statusSelect.value) currentFilter.catalog_visible = statusSelect.value;
+    if (availabilitySelect.value) currentFilter.availability_status = availabilitySelect.value;
     renderTable(currentContainer, filterProducts(allProducts, currentFilter), currentProviders);
 
     if (searchHadFocus) {
@@ -196,6 +297,63 @@ function renderTable(container, products, providers) {
   providerSelect.addEventListener('change', applyFilters);
   catSelect.addEventListener('change', applyFilters);
   statusSelect.addEventListener('change', applyFilters);
+  availabilitySelect.addEventListener('change', applyFilters);
+}
+
+async function setFilteredAvailability(products, availabilityStatus, button) {
+  const statusLabel = availabilityLabels[availabilityStatus];
+  const ids = products.map(product => product.id);
+  const confirmed = await confirmDialog(
+    `¿Marcar los ${ids.length} productos que coinciden con los filtros actuales como “${statusLabel}”? Esto solo cambia la disponibilidad; no altera el catálogo ni el stock.`,
+    { title: 'Actualizar disponibilidad', confirmText: `Marcar ${statusLabel.toLowerCase()}`, danger: false },
+  );
+  if (!confirmed) return;
+  await setAvailability(ids, availabilityStatus, button);
+}
+
+async function setAvailability(ids, availabilityStatus, control) {
+  control.disabled = true;
+  try {
+    const result = await api.setAvailabilityStatus(ids, availabilityStatus);
+    for (const product of allProducts) {
+      if (ids.includes(product.id)) product.availability_status = availabilityStatus;
+    }
+    await invalidateProductsCache();
+    showToast(`Disponibilidad actualizada para ${result.updated} producto(s)`, 'success');
+    await render(currentContainer);
+  } catch (err) {
+    showToast(err.message, 'error');
+    control.disabled = false;
+    if (control.matches('.product-availability-select')) {
+      const product = allProducts.find(item => item.id === control.dataset.productId);
+      if (product) control.value = product.availability_status || 'unknown';
+    }
+  }
+}
+
+async function setSelectedCatalogVisibility(visible) {
+  const ids = [...selectedProductIds];
+  if (!ids.length) return;
+  const unavailableCount = visible
+    ? allProducts.filter(product => ids.includes(product.id) && product.availability_status === 'unavailable').length
+    : 0;
+  const detail = unavailableCount
+    ? ` ${unavailableCount} seleccionado(s) figura(n) como agotado(s); se publicarán de todos modos.`
+    : '';
+  const confirmed = await confirmDialog(
+    `${visible ? '¿Publicar' : '¿Ocultar'} ${ids.length} producto(s) ${visible ? 'en' : 'del'} catálogo?${detail}`,
+    { title: visible ? 'Publicar productos' : 'Ocultar productos', confirmText: visible ? 'Publicar' : 'Ocultar' },
+  );
+  if (!confirmed) return;
+  try {
+    const result = await api.setCatalogVisibility(ids, visible);
+    selectedProductIds.clear();
+    await invalidateProductsCache();
+    await render(currentContainer);
+    showToast(`${result.updated} producto(s) ${visible ? 'publicado(s)' : 'ocultado(s)'}`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 // ── Global handlers ───────────────────────────────────────────
@@ -220,6 +378,12 @@ export async function openProductForm(product, options = {}) {
   const presetPrice = options.price;
   const presetProviderId = options.providerId;
   const presetCatalogVisible = options.catalogVisible;
+  const initialAvailability = product && !isDuplicate
+    ? (product.availability_status || 'unknown')
+    : 'unknown';
+  const initialCatalogVisible = product && !isDuplicate
+    ? product.catalog_visible !== 0
+    : presetCatalogVisible === true;
   const presetImages = Array.isArray(options.images) ? [...options.images] : [];
   const previewImage = options.previewImage || '';
   const initialReferenceImage = product?.reference_image || options.referenceImage || '';
@@ -297,8 +461,17 @@ export async function openProductForm(product, options = {}) {
           <input type="number" name="stock" class="form-control" value="${product?.stock || 0}" min="0" />
         </div>
         <div class="form-group">
+          <label>Disponibilidad del proveedor</label>
+          <select name="availability_status" class="form-control">
+            <option value="unknown" ${initialAvailability === 'unknown' ? 'selected' : ''}>Por confirmar</option>
+            <option value="available" ${initialAvailability === 'available' ? 'selected' : ''}>Disponible</option>
+            <option value="unavailable" ${initialAvailability === 'unavailable' ? 'selected' : ''}>Agotado</option>
+          </select>
+          <small style="color:var(--text-muted);font-size:.72rem">Este dato es independiente de su publicación en el catálogo.</small>
+        </div>
+        <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:8px 0">
-            <input type="checkbox" name="catalog_visible" value="1" ${product ? (product.catalog_visible !== 0 ? 'checked' : '') : (presetCatalogVisible !== false ? 'checked' : '')} style="width:16px;height:16px" />
+            <input type="checkbox" name="catalog_visible" value="1" ${initialCatalogVisible ? 'checked' : ''} style="width:16px;height:16px" />
             Mostrar en catálogo público
           </label>
         </div>
@@ -800,8 +973,12 @@ window._viewProduct = async function(id) {
           ${p.provider_name ? `<div class="detail-row"><span class="detail-label">Proveedor</span><span class="detail-value">${escHtml(p.provider_name)}</span></div>` : ''}
           ${p.warranty ? `<div class="detail-row"><span class="detail-label">Garantía</span><span class="detail-value">${escHtml(p.warranty)}</span></div>` : ''}
           <div class="detail-row">
-            <span class="detail-label">Estado</span>
-            <span class="detail-value"><span class="badge badge--${p.catalog_visible ? 'active' : 'archived'}">${p.catalog_visible ? 'activo' : 'inactivo'}</span></span>
+            <span class="detail-label">Disponibilidad</span>
+            <span class="detail-value">${availabilityLabels[p.availability_status] || availabilityLabels.unknown}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Catálogo</span>
+            <span class="detail-value">${p.catalog_visible ? 'Publicado' : 'Oculto'}</span>
           </div>
           ${p.image_url ? `<div class="detail-row">
             <span class="detail-label">Ficha</span>

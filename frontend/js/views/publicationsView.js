@@ -1,6 +1,7 @@
 import { api } from '../db/api.js';
 import { openModal, closeModal, setModalCloseGuard, showToast, confirmDialog } from '../core/app.js';
 import { formatDate, formatDateTime, formatDateInput, localInputToUtc, debounce } from '../utils/utils.js';
+import { generarVersionesPublicacion } from '../utils/publicationTextTemplates.js';
 
 function escHtml(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -17,7 +18,7 @@ const HORA_MAX = 23;
 let container = null;
 let agenda = null;          // respuesta de /api/agenda
 let grupos = [];            // facebook_groups
-let productos = [];         // productos, para el buscador del Planificador
+let productos = [];         // productos, para la selección del lote en el Planificador
 let vista = 'mes';          // 'mes' | 'semana'
 let ancla = new Date();     // mes o semana que se está mirando
 let cargando = false;
@@ -208,12 +209,19 @@ export async function render(cont) {
   cont.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-secondary)">Cargando agenda...</div>';
   try {
     const [gs, ps] = await Promise.all([
-      api.getGroups().catch(() => []),
-      api.getProducts({ status: 'active' }).catch(() => []),
+      api.getGroups().catch(err => {
+        showToast('No se pudieron cargar los grupos: ' + err.message, 'error');
+        return [];
+      }),
+      api.getProducts(),
     ]);
     grupos = gs;
     productos = ps;
-  } catch { /* el calendario igual se dibuja */ }
+  } catch (err) {
+    grupos = [];
+    productos = [];
+    showToast('No se pudieron cargar los productos del Planificador: ' + err.message, 'error');
+  }
   await cargar();
   iniciarRefresh();
   // El router llama a este cleanup al cambiar de vista: sin él, el interval
@@ -1789,27 +1797,51 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
       ${esEdicion ? `<input type="hidden" name="id" value="${ev.id}" />` : ''}
 
       <div class="form-group">
-        <label>Producto asociado</label>
-        <div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap">
-          <input type="text" id="plan-buscar" class="form-control" placeholder="Buscar producto..." style="flex:1;min-width:150px" />
-          <select id="plan-prov" class="form-control form-control--small" style="max-width:160px">
+        <label>Productos del lote</label>
+        <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+          <select id="plan-prov" class="form-control form-control--small" style="flex:1;min-width:170px">
             <option value="">Todos los proveedores</option>
           </select>
-          <select id="plan-cat" class="form-control form-control--small" style="max-width:150px">
+          <select id="plan-cat" class="form-control form-control--small" style="flex:1;min-width:150px">
             <option value="">Todas las categorías</option>
           </select>
+          <select id="plan-estado" class="form-control form-control--small" style="flex:1;min-width:170px">
+            <option value="">Todos los estados</option>
+            <option value="visible">Visible en catálogo</option>
+            <option value="hidden">No visible en catálogo</option>
+            <option value="active">Activo</option>
+            <option value="inactive">Inactivo</option>
+            <option value="stock">Con existencias</option>
+            <option value="no-stock">Sin existencias</option>
+          </select>
         </div>
-        <select name="product_id" class="form-control" id="plan-prod">
-          <option value="">Sin producto</option>
-        </select>
+        <div id="plan-products" style="max-height:190px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+          <small id="plan-filter-count" style="color:var(--text-muted)"></small>
+          <button type="button" class="btn btn--sm btn--secondary" id="plan-add-filtered">Añadir resultados filtrados</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:14px">
+          <strong id="plan-selected-count">Lote seleccionado: 0 productos</strong>
+          <button type="button" class="btn btn--sm btn--ghost" id="plan-clear-selected">Vaciar lote</button>
+        </div>
+        <div id="plan-selected-products" style="display:flex;flex-direction:column;gap:5px;margin-top:6px"></div>
       </div>
 
       <div class="form-group">
         <label>Texto de publicación</label>
         <textarea name="publish_text" class="form-control" id="plan-texto" style="min-height:130px">${escHtml(ev?.publish_text || '')}</textarea>
         <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
-          <button type="button" class="btn btn--sm btn--secondary" id="plan-generar">Generar desde producto</button>
+          <button type="button" class="btn btn--sm btn--secondary" id="plan-generar">Generar 3 versiones</button>
           <button type="button" class="btn btn--sm btn--ghost" id="plan-copiar">Copiar</button>
+        </div>
+        <div id="plan-versiones" hidden style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:8px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+            <button type="button" class="btn btn--sm btn--primary" data-plan-version="version1">Versión 1 · Simple</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-plan-version="version2">Versión 2 · Detallada</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-plan-version="version3">Versión 3 · Completa</button>
+          </div>
+          <pre id="plan-version-preview" style="white-space:pre-wrap;overflow:auto;max-height:300px;margin:0 0 8px;font:inherit"></pre>
+          <button type="button" class="btn btn--sm btn--secondary" id="plan-usar-version">Usar esta versión</button>
         </div>
       </div>
 
@@ -1839,6 +1871,7 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
         </div>
         <div class="form-group">
           <label>Grupos de Facebook</label>
+          <input type="search" id="plan-grupo-buscar" class="form-control" placeholder="Filtrar grupos destino..." aria-label="Filtrar grupos destino" style="margin-bottom:6px" />
           <div class="plan-grupos" id="plan-grupos">
             ${grupos.length ? grupos.map(g => {
               const on = gruposPrevistos.includes(g.id);
@@ -1847,9 +1880,11 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
               return `<label class="plan-grupo" data-gname="${escAttr(g.name)}"><input type="radio" name="plan-grp" class="plan-gc" value="${escAttr(g.id)}" data-name="${escAttr(g.name)}" ${on ? 'checked' : ''}/> ${escHtml(g.name)}<span class="plan-grupo-uso" hidden></span></label>`;
             }).join('') : '<span style="font-size:.78rem;color:var(--text-muted)">No hay grupos registrados.</span>'}
           </div>
-          ${grupos.length ? `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center">
+            <input type="text" name="group_search_query" id="plan-grupo-criterio" class="form-control" maxlength="100" value="${escAttr(ev?.group_search_query || '')}" placeholder="Criterio para grupos adicionales en Facebook" aria-label="Criterio para grupos adicionales" style="flex:1;min-width:180px" />
             <button type="button" class="btn btn--sm btn--secondary" id="plan-gestionar">Gestionar grupos</button>
-          </div>` : `<div style="margin-top:6px"><button type="button" class="btn btn--sm btn--secondary" id="plan-gestionar">Gestionar grupos</button></div>`}
+          </div>
+          <small style="display:block;margin-top:4px;color:var(--text-muted)">Este criterio se aplicará en “Añadir grupos” del compositor de Facebook cuando la publicación tenga imágenes. Déjalo vacío para usar el recorrido habitual.</small>
         </div>
       </div>
 
@@ -1867,20 +1902,37 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
   `);
 
   const form = document.getElementById('plan-form');
-  const init = JSON.stringify({ imgs, g: gruposPrevistos });
+  const selectedProductIds = new Set(
+    Array.isArray(ev?.product_ids) ? ev.product_ids : (ev?.product_id ? [ev.product_id] : [])
+  );
+  const draftSnapshot = () => JSON.stringify({
+    imgs: imgs.slice().sort(),
+    groups: [...document.querySelectorAll('.plan-gc:checked')].map(c => c.value).sort(),
+    products: [...selectedProductIds].sort(),
+    text: document.getElementById('plan-texto')?.value || '',
+    groupSearch: document.getElementById('plan-grupo-criterio')?.value || '',
+  });
+  const init = draftSnapshot();
   setModalCloseGuard(async () => {
-    const ahora = JSON.stringify({ imgs: imgs.slice().sort(), g: [...document.querySelectorAll('.plan-gc:checked')].map(c => c.value).sort() });
-    if (ahora === init) return true;
+    if (draftSnapshot() === init) return true;
     return confirmDialog('¿Descartar los cambios sin guardar?', {
       title: 'Cambios sin guardar', confirmText: 'Descartar', danger: true,
     });
   });
 
   // ── filtros de producto ──
-  const selProd = document.getElementById('plan-prod');
   const selProv = document.getElementById('plan-prov');
   const selCat = document.getElementById('plan-cat');
-  const inpBus = document.getElementById('plan-buscar');
+  const selEstado = document.getElementById('plan-estado');
+  const searchGroupsInput = document.getElementById('plan-grupo-buscar');
+  const groupSearchInput = document.getElementById('plan-grupo-criterio');
+  const listaProductos = document.getElementById('plan-products');
+  const listaSeleccionados = document.getElementById('plan-selected-products');
+  const cajaVersiones = document.getElementById('plan-versiones');
+  const vistaVersion = document.getElementById('plan-version-preview');
+  let productosFiltrados = [];
+  let versionesGeneradas = null;
+  let versionActual = 'version1';
 
   const proveedores = [...new Map(productos.filter(p => p.provider_id).map(p => [p.provider_id, p.provider_name || p.provider_id])).entries()];
   selProv.innerHTML = '<option value="">Todos los proveedores</option>' +
@@ -1889,24 +1941,103 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
   selCat.innerHTML = '<option value="">Todas las categorías</option>' +
     cats.map(c => `<option value="${escAttr(c)}">${escHtml(c)}</option>`).join('');
 
-  function pintarProductos() {
-    const q = (inpBus.value || '').toLowerCase();
-    const cv = selProd.value;
-    const filt = productos.filter(p => {
+  function invalidarVersiones() {
+    versionesGeneradas = null;
+    cajaVersiones.hidden = true;
+  }
+
+  function coincideEstado(product) {
+    const active = String(product.status || '').toLowerCase() === 'active';
+    const visible = Number(product.catalog_visible) === 1;
+    const stock = Number(product.stock) || 0;
+    switch (selEstado.value) {
+      case 'visible': return visible;
+      case 'hidden': return !visible;
+      case 'active': return active;
+      case 'inactive': return !active;
+      case 'stock': return stock > 0;
+      case 'no-stock': return stock <= 0;
+      default: return true;
+    }
+  }
+
+  function filtrarProductos() {
+    return productos.filter(p => {
       if (selProv.value && p.provider_id !== selProv.value) return false;
       if (selCat.value && p.category !== selCat.value) return false;
-      if (q && !(p.name || '').toLowerCase().includes(q)) return false;
-      return true;
+      return coincideEstado(p);
     });
-    selProd.innerHTML = '<option value="">Sin producto</option>' +
-      filt.map(p => `<option value="${escAttr(p.id)}" ${p.id === cv ? 'selected' : ''}>${escHtml(p.name)}</option>`).join('');
   }
-  if (esEdicion && ev.product_id) selProd.value = ev.product_id;
-  pintarProductos();
-  const deb = debounce(pintarProductos, 200);
-  inpBus.addEventListener('input', deb);
+
+  function pintarSeleccionados() {
+    const seleccionados = [...selectedProductIds].map(id => ({ id, product: productos.find(p => p.id === id) }));
+    document.getElementById('plan-selected-count').textContent =
+      `Lote seleccionado: ${selectedProductIds.size} producto${selectedProductIds.size === 1 ? '' : 's'}`;
+    document.getElementById('plan-clear-selected').disabled = selectedProductIds.size === 0;
+    listaSeleccionados.innerHTML = seleccionados.map(({ id, product: p }) => {
+      const name = p?.name || 'Producto no disponible';
+      const details = p
+        ? [p.category, p.price !== undefined ? `$${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(p.price))} USD` : '', p.provider_name]
+          .filter(Boolean).join(' · ')
+        : '';
+      return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;background:var(--bg);border-radius:6px">
+        <span>${escHtml(name)}${details ? `<small style="display:block;color:var(--text-muted)">${escHtml(details)}</small>` : ''}</span>
+        <button type="button" class="btn btn--sm btn--ghost" data-remove-product="${escAttr(id)}" aria-label="Quitar ${escAttr(name)}">Quitar</button>
+      </div>`;
+    }).join('');
+  }
+
+  function pintarProductos() {
+    productosFiltrados = filtrarProductos();
+    document.getElementById('plan-filter-count').textContent =
+      `${productosFiltrados.length} producto${productosFiltrados.length === 1 ? '' : 's'} en este filtro`;
+    document.getElementById('plan-add-filtered').disabled = productosFiltrados.length === 0;
+    listaProductos.innerHTML = productosFiltrados.length
+      ? productosFiltrados.map(p => `<label style="display:flex;align-items:center;gap:8px;padding:6px;border-radius:5px;cursor:pointer">
+          <input type="checkbox" data-product-id="${escAttr(p.id)}" ${selectedProductIds.has(p.id) ? 'checked' : ''} />
+          <span style="flex:1">${escHtml(p.name)}</span>
+          <small style="color:var(--text-muted)">${escHtml(p.provider_name || '')}</small>
+        </label>`).join('')
+      : '<div style="padding:10px;color:var(--text-muted);font-size:.82rem">No hay productos con estos filtros.</div>';
+    pintarSeleccionados();
+  }
+
   selProv.addEventListener('change', pintarProductos);
   selCat.addEventListener('change', pintarProductos);
+  selEstado.addEventListener('change', pintarProductos);
+  searchGroupsInput.addEventListener('input', () => {
+    const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+    const query = normalize(searchGroupsInput.value.trim());
+    document.querySelectorAll('#plan-grupos .plan-grupo').forEach(label => {
+      label.hidden = query !== '' && !normalize(label.dataset.gname).includes(query);
+    });
+  });
+  listaProductos.addEventListener('change', e => {
+    const checkbox = e.target.closest('input[data-product-id]');
+    if (!checkbox) return;
+    if (checkbox.checked) selectedProductIds.add(checkbox.dataset.productId);
+    else selectedProductIds.delete(checkbox.dataset.productId);
+    invalidarVersiones();
+    pintarProductos();
+  });
+  listaSeleccionados.addEventListener('click', e => {
+    const button = e.target.closest('[data-remove-product]');
+    if (!button) return;
+    selectedProductIds.delete(button.dataset.removeProduct);
+    invalidarVersiones();
+    pintarProductos();
+  });
+  document.getElementById('plan-add-filtered').addEventListener('click', () => {
+    productosFiltrados.forEach(p => selectedProductIds.add(p.id));
+    invalidarVersiones();
+    pintarProductos();
+  });
+  document.getElementById('plan-clear-selected').addEventListener('click', () => {
+    selectedProductIds.clear();
+    invalidarVersiones();
+    pintarProductos();
+  });
+  pintarProductos();
 
   // ── imágenes ──
   const thumbs = document.getElementById('plan-thumbs');
@@ -2032,14 +2163,53 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
     else showToast(avisos.join(' · '), 'success');
   });
 
-  document.getElementById('plan-generar').addEventListener('click', async () => {
-    const pid = selProd.value;
-    if (!pid) return showToast('Seleccioná un producto primero', 'warning');
+  function mostrarVersion(version) {
+    if (!versionesGeneradas || !versionesGeneradas[version]) return;
+    versionActual = version;
+    vistaVersion.textContent = versionesGeneradas[version];
+    document.querySelectorAll('[data-plan-version]').forEach(button => {
+      const active = button.dataset.planVersion === version;
+      button.classList.toggle('btn--primary', active);
+      button.classList.toggle('btn--secondary', !active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  document.getElementById('plan-generar').addEventListener('click', () => {
+    const ids = [...selectedProductIds];
+    if (!ids.length) return showToast('Seleccioná al menos un producto para generar las versiones', 'warning');
+    const seleccionados = ids.map(id => productos.find(p => p.id === id));
+    const faltantes = seleccionados.filter(p => !p);
+    if (faltantes.length) {
+      return showToast('Hay productos del lote que ya no están disponibles. Quítalos de la selección y vuelve a generar.', 'error');
+    }
+
     try {
-      const p = await api.getProduct(pid);
-      if (p.publish_text) document.getElementById('plan-texto').value = p.publish_text;
-      else showToast('El producto no tiene texto de publicación. Usá la IA en Productos.', 'warning');
-    } catch (err) { showToast(err.message, 'error'); }
+      versionesGeneradas = generarVersionesPublicacion(seleccionados);
+      cajaVersiones.hidden = false;
+      mostrarVersion('version1');
+      const sinDescripcion = seleccionados.filter(p => !/caracter[ií]sticas esenciales\s*:/i.test(String(p.description || '')));
+      showToast(
+        sinDescripcion.length
+          ? `Versiones generadas; ${sinDescripcion.length} producto(s) no tienen descripción técnica guardada`
+          : 'Tres versiones generadas desde los datos de los productos',
+        sinDescripcion.length ? 'warning' : 'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.querySelectorAll('[data-plan-version]').forEach(button => {
+    button.addEventListener('click', () => mostrarVersion(button.dataset.planVersion));
+  });
+
+  document.getElementById('plan-usar-version').addEventListener('click', () => {
+    if (!versionesGeneradas) return;
+    const field = document.getElementById('plan-texto');
+    field.value = versionesGeneradas[versionActual];
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    showToast(`Versión ${versionActual.slice(-1)} cargada; puedes editarla antes de guardar`, 'success');
   });
 
   document.getElementById('plan-copiar').addEventListener('click', async () => {
@@ -2167,7 +2337,8 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
       //    colocarlo en su día aunque todavía no tenga grupos.
       const isoFecha = fechaRaw ? localInputToUtc(fechaRaw) : new Date().toISOString();
       const payload = {
-        product_id: fd.get('product_id') || null,
+        product_ids: [...selectedProductIds],
+        group_search_query: groupSearchInput.value.trim(),
         publish_text: texto,
         images: imgs,
         publication_date: isoFecha,

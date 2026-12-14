@@ -54,12 +54,14 @@ router.post('/turno/release', (req, res) => {
 });
 
 router.get('/lote', (req, res) => {
-  res.json({ lote_desde: localGetLote() });
+  const criterio = typeof req.query.criterio === 'string' ? req.query.criterio.slice(0, 100) : '';
+  res.json({ lote_desde: localGetLote(criterio) });
 });
 
 router.post('/lote/commit', (req, res) => {
   const ultimo = typeof req.body?.ultimo === 'string' ? req.body.ultimo : '';
-  res.json({ lote_desde: localCommitLote(ultimo) });
+  const criterio = typeof req.body?.criterio === 'string' ? req.body.criterio.slice(0, 100) : '';
+  res.json({ lote_desde: localCommitLote(ultimo, criterio) });
 });
 
 router.get('/destinos', (req, res) => {

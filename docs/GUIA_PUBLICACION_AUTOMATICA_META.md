@@ -4,9 +4,10 @@
 Página de Facebook se publique sola (con agendado nativo de Meta) **sin intervención
 humana y cumpliendo las políticas de Meta**.
 
-> ✅ Todo lo de esta guía usa la **Graph API oficial**. Nada de sesiones, cookies,
-> evasión ni automatización gris. Es el mismo mecanismo que usan programas como
-> Buffer o Hootsuite. Riesgo de baneo de tu cuenta: 0.
+> ✅ Esta guía usa la **Graph API oficial**, no automatiza sesiones ni cookies. Usar la
+> API oficial reduce los riesgos asociados a la automatización del navegador, pero no
+> garantiza que Meta nunca limite una app, un token o una Página; respeta sus políticas
+> y revisa periódicamente la configuración y los permisos.
 
 ---
 
@@ -26,8 +27,8 @@ humana y cumpliendo las políticas de Meta**.
 - Tener una cuenta de Facebook con una **Página empresarial** (si aún no estás
   publicando desde una Página, creala; incluso los grupos se pueden cruzar desde ahí).
 - Acceso a https://developers.facebook.com con tu cuenta (el mismo login de FB).
-- Un producto en DaniMarvis con al menos una imagen cargada (los posts llevan las
-  fotos del producto).
+- Un producto activo y disponible en DaniMarvis con al menos una imagen cargada
+  (los posts llevan las fotos del producto).
 
 ---
 
@@ -150,7 +151,7 @@ En https://developers.facebook.com/tools/debug/ pegá el token de página:
    - **Nombre**: ej. "Rutina diaria compraventa".
    - **Horarios**: `09:00,13:30,18:00` (o los que quieras, separados por coma).
    - **Antelación mínima**: dejalo en 20.
-   - **Productos**: elegí algunos (o "Todos los productos activos" para rotación).
+   - **Productos**: elegí algunos productos activos y disponibles, o dejá la selección vacía para rotar todos los publicados y disponibles. Los productos agotados o por confirmar no se agendan.
    - **Texto personalizado**: dejalo vacío para usar el texto público de cada
      producto (o usá `{NAME} {PRICE} {DESCRIPTION} {WARRANTY}`).
 5. Guardá. Con el botón **"Agendar ahora"** reservás de inmediato los próximos slots

@@ -25,7 +25,7 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
-const { elegirIndicesLote } = require('./lote_grupos.js');
+const { coincideCriterioGrupo, elegirIndicesLote } = require('./lote_grupos.js');
 const { pistaSinCompositor, decidirEnvio } = require('./diagnostico_fb.js');
 const { vigilarRed, redQuieta, sondearHasta } = require('./envio_rapido.js');
 const { leerTiempos } = require('./tiempos_poster.js');
@@ -53,6 +53,7 @@ const DEBUG = !!val(args, '--debug');
 // apunta al mismo grupo.
 const LOTE_N = parseInt(val(args, '--lote-n') || '0', 10) || 0;
 const LOTE_DESDE = val(args, '--lote-desde') || '';
+const LOTE_BUSQUEDA = String(val(args, '--lote-busqueda') || '').trim().slice(0, 100);
 
 // Técnica para meter el texto en el compositor. Configurable desde Ajustes
 // (publish_config.metodo_texto) para poder comparar en publicaciones REALES,
@@ -1209,6 +1210,100 @@ async function probeEtapa(page, tag) {
   } catch (e) { console.log('[PROBE] ' + tag + ' error: ' + e.message); }
 }
 
+async function aplicarBusquedaGrupos(page, criterio) {
+  if (!criterio) return { applied: true, skipped: true };
+
+  const search = await page.evaluate(() => {
+    const vis = el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis);
+    for (const dialog of dialogs) {
+      const candidates = Array.from(dialog.querySelectorAll(
+        'input:not([type="checkbox"]):not([type="radio"]), [role="searchbox"], [role="textbox"]'
+      )).filter(vis);
+      const input = candidates.find(el => {
+        const label = [
+          el.getAttribute('aria-label'),
+          el.getAttribute('placeholder'),
+          el.getAttribute('aria-placeholder'),
+          el.getAttribute('data-placeholder'),
+        ].join(' ').toLowerCase();
+        return el.getAttribute('type') === 'search' || /buscar|search|grupo|group/.test(label);
+      });
+      if (input) {
+        const rect = input.getBoundingClientRect();
+        return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+      }
+    }
+    return null;
+  });
+  if (!search) return { applied: false };
+
+  await page.mouse.click(search.x, search.y, { button: 'left', delay: rand(50, 130) });
+  await page.keyboard.down('Control');
+  try {
+    await page.keyboard.press('A');
+  } finally {
+    await page.keyboard.up('Control');
+  }
+  await page.keyboard.type(criterio, { delay: rand(45, 90) });
+
+  const valueMatches = await page.evaluate(expected => {
+    const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const active = document.activeElement;
+    const dialog = active?.closest('[role="dialog"]');
+    return !!dialog && norm(active.value ?? active.innerText) === norm(expected);
+  }, criterio);
+  if (!valueMatches) return { applied: false };
+
+  await sleep(rand(1200, 1800));
+  return { applied: true };
+}
+
+async function cerrarPickerGrupos(page) {
+  const cerrado = await page.evaluate((textosAtras, textosPicker) => {
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis);
+    const picker = dialogs.find(d => textosPicker.some(t => (d.innerText || '').toLowerCase().includes(t.toLowerCase())));
+    if (!picker) return { modo: 'sin-dialogo' };
+    const btn = Array.from(picker.querySelectorAll('div[role="button"], button'))
+      .find(el => vis(el) && textosAtras.some(t => {
+        const label = (el.getAttribute('aria-label') || el.innerText || '').trim().toLowerCase();
+        return label === t.toLowerCase() || label.startsWith(t.toLowerCase() + ' ');
+      }));
+    if (!btn) return { modo: 'sin-atras' };
+    const rect = btn.getBoundingClientRect();
+    return { modo: 'atras', x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  }, TEXTOS_ATRAS, TEXTOS_ANYADIR_GRUPOS);
+
+  if (cerrado.modo === 'atras') {
+    try {
+      await page.mouse.move(cerrado.x, cerrado.y);
+      await sleep(rand(150, 320));
+      await page.mouse.click(cerrado.x, cerrado.y, { button: 'left', delay: rand(60, 160) });
+      await sleep(rand(1600, 2400));
+    } catch (_) {
+      await page.keyboard.press('Escape').catch(() => {});
+    }
+  }
+
+  const pickerAbierto = () => page.evaluate(textosPicker => {
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    return Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis)
+      .some(d => textosPicker.some(t => (d.innerText || '').toLowerCase().includes(t.toLowerCase())));
+  }, TEXTOS_ANYADIR_GRUPOS).catch(() => false);
+  let abierto = await pickerAbierto();
+  if (abierto) {
+    await page.keyboard.press('Escape').catch(() => {});
+    await sleep(rand(800, 1400));
+    abierto = await pickerAbierto();
+  }
+  return { modo: cerrado.modo, sigueAbierto: abierto };
+}
+
 async function seleccionarLoteGrupos(page, { n, desde } = {}) {
   const cuantos = Math.max(1, Math.min(30, Number(n) || 9));
   if (cuantos <= 1) return { seleccionados: [], total: 0, sinBoton: false };
@@ -1254,6 +1349,12 @@ async function seleccionarLoteGrupos(page, { n, desde } = {}) {
 
   if (DEBUG) await probeEtapa(page, 'picker-abierto');
 
+  const busqueda = await aplicarBusquedaGrupos(page, LOTE_BUSQUEDA);
+  if (!busqueda.applied) {
+    const cierre = await cerrarPickerGrupos(page);
+    return { seleccionados: [], total: 0, sinBoton: false, sinBusqueda: true, picker_cierre: cierre.modo };
+  }
+
   // 2) esperar a que la lista de grupos APAREZCA. Facebook puebla el diálogo de
   //    forma asíncrona; con ~136 grupos puede tardar varios segundos bajo carga.
   //    Antes se entraba directo al bucle de scroll, que corta en la primera
@@ -1271,7 +1372,10 @@ async function seleccionarLoteGrupos(page, { n, desde } = {}) {
     checksVisibles = await contarChecks();
     if (!checksVisibles) await sleep(1250);
   }
-  if (!checksVisibles) return { seleccionados: [], total: 0, sinBoton: false };
+  if (!checksVisibles) {
+    const cierre = await cerrarPickerGrupos(page);
+    return { seleccionados: [], total: 0, sinBoton: false, picker_cierre: cierre.modo };
+  }
 
   // 3) cargar la lista ENTERA. El picker es LAZY: arranca con ~20 checkables y
   //    suma más al scrollear el contenedor interno (no la ventana). Hasta el
@@ -1323,7 +1427,7 @@ async function seleccionarLoteGrupos(page, { n, desde } = {}) {
   const items = await page.evaluate(() => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     const chk = Array.from(document.querySelectorAll('[role="dialog"] input[type=checkbox]')).filter(vis);
-    return chk.map(c => {
+    return chk.map((c, index) => {
       // el checkbox no trae nombre en ningún atributo: hay que subir hasta el
       // contenedor que lo envuelve. Se corta el sufijo de "Última visita: ..."
       // que Facebook le pega a cada fila.
@@ -1333,16 +1437,23 @@ async function seleccionarLoteGrupos(page, { n, desde } = {}) {
         if (t.length > mejor.length && t.length < 120) mejor = t;
         n = n.parentElement;
       }
-      return mejor;
+      return { index, name: mejor };
     });
   });
-  const total = items.length;
-  if (!total) return { seleccionados: [], total: 0, sinBoton: false };
+  const candidatos = LOTE_BUSQUEDA
+    ? items.filter(item => coincideCriterioGrupo(item.name, LOTE_BUSQUEDA))
+    : items;
+  const total = candidatos.length;
+  if (!total) {
+    const cierre = await cerrarPickerGrupos(page);
+    return { seleccionados: [], total: 0, sinBoton: false, sinCoincidencias: !!LOTE_BUSQUEDA, picker_cierre: cierre.modo };
+  }
 
   // 5) desde dónde arrancar. Con 121 grupos y lotes de 9, el último lote siempre
   //    termina en el final de la lista: se toman los que falten y se vuelve del
   //    principio, como pidió el usuario.
-  const pedidos = elegirIndicesLote(items, cuantos, desde);
+  const indicesRelativos = elegirIndicesLote(candidatos.map(item => item.name), cuantos, desde);
+  const pedidos = indicesRelativos.map(index => candidatos[index].index);
 
   // 6) tildar. Se hace con click de DOM y se verifica el.checked: si React no
   //    reacciona al click sintético, se cae a un click real por elemento.
@@ -1391,35 +1502,6 @@ async function seleccionarLoteGrupos(page, { n, desde } = {}) {
   //    ya aplicados. "Atrás" es el botón del pie del diálogo (aria-label
   //    "Atrás"); también hay un botón "Cerrar cuadro de diálogo del editor",
   //    pero el usuario confirmó que el flujo real cierra con Atrás.
-  const cerrado = await page.evaluate((textosAtras, textosPicker) => {
-    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis);
-    // El diálogo se reconoce por su título/contenido ("Añadir grupos"), NO por el
-    // texto de "Atrás": ese botón suele ser solo un aria-label y no aparece en el
-    // innerText, y "back" casaría con cualquier "feedback"/"background".
-    const picker = dialogs.find(d => textosPicker.some(t => (d.innerText || '').toLowerCase().includes(t.toLowerCase())));
-    if (!picker) return { modo: 'sin-dialogo' };
-    const btn = Array.from(picker.querySelectorAll('div[role="button"], button'))
-      .find(e => vis(e) && textosAtras.some(t => {
-        const label = (e.getAttribute('aria-label') || e.innerText || '').trim().toLowerCase();
-        return label === t.toLowerCase() || label.startsWith(t.toLowerCase() + ' ');
-      }));
-    if (!btn) return { modo: 'sin-atra' };
-    const r = btn.getBoundingClientRect();
-    return { modo: 'atras', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-  }, TEXTOS_ATRAS, TEXTOS_ANYADIR_GRUPOS);
-  if (cerrado.modo === 'atras') {
-    const btnXY = { x: cerrado.x, y: cerrado.y };
-    try {
-      await page.mouse.move(btnXY.x, btnXY.y);
-      await sleep(rand(150, 320));
-      await page.mouse.click(btnXY.x, btnXY.y, { button: 'left', delay: rand(60, 160) });
-    } catch (_) {
-      await page.evaluate((x, y) => { const el = document.elementFromPoint(x, y); if (el) el.click(); }, btnXY.x, btnXY.y);
-    }
-    await sleep(rand(2200, 3200));
-  }
-
   if (DEBUG) await probeEtapa(page, 'picker-final');
 
   // El picker es un modal ENCIMA del compositor: si NO se cierra, tapa el botón
@@ -1427,19 +1509,14 @@ async function seleccionarLoteGrupos(page, { n, desde } = {}) {
   // puesto y no sale; los fallos "no se envió" del 2026-10-16). Antes se intentaba
   // "Atrás" una vez y no se verificaba el resultado. Ahora se comprueba que el
   // diálogo se haya ido; si sigue, se fuerza con Escape.
-  const pickerAbierto = () => page.evaluate((textosPicker) => {
-    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    return Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis)
-      .some(d => textosPicker.some(t => (d.innerText || '').toLowerCase().includes(t.toLowerCase())));
-  }, TEXTOS_ANYADIR_GRUPOS).catch(() => false);
-  let cierreFinal = cerrado.modo;
-  if (await pickerAbierto()) {
-    await page.keyboard.press('Escape').catch(() => {});
-    await sleep(rand(1000, 1600));
-    cierreFinal = (await pickerAbierto()) ? 'sigue-abierto' : 'escape';
-  }
-
-  return { seleccionados: verificado.map(i => items[i]), total, cargados, sinBoton: false, picker_cierre: cierreFinal };
+  const cierre = await cerrarPickerGrupos(page);
+  return {
+    seleccionados: verificado.map(i => items.find(item => item.index === i)?.name).filter(Boolean),
+    total,
+    cargados,
+    sinBoton: false,
+    picker_cierre: cierre.sigueAbierto ? 'sigue-abierto' : cierre.modo,
+  };
 }
 
 async function grabPostUrl(page) {
@@ -1869,9 +1946,21 @@ async function processGroup(browser, groupUrl, label) {
     let loteEstado = 'no-aplicable';
     if (LOTE_N > 1 && imgs.images > 0) {
       lote = await seleccionarLoteGrupos(page, { n: LOTE_N, desde: LOTE_DESDE });
-      loteEstado = lote.seleccionados.length ? 'ok' : (lote.sinBoton ? 'sin-boton' : 'sin-grupos');
+      loteEstado = lote.seleccionados.length
+        ? 'ok'
+        : lote.sinBoton
+          ? 'sin-boton'
+          : lote.sinBusqueda
+            ? 'sin-busqueda'
+            : lote.sinCoincidencias
+              ? 'sin-coincidencias'
+              : 'sin-grupos';
       if (lote.sinBoton) {
         console.log(`[${label}] el boton "Añadir grupos" no apareció.`);
+      } else if (lote.sinBusqueda) {
+        console.log(`[${label}] no se pudo aplicar el criterio de búsqueda de grupos.`);
+      } else if (lote.sinCoincidencias) {
+        console.log(`[${label}] no hay grupos que coincidan con el criterio de búsqueda.`);
       } else if (!lote.seleccionados.length) {
         console.log(`[${label}] no se pudo tildar ningún grupo (picker_cierre=${lote.picker_cierre || '?'}).`);
       } else {
@@ -1882,7 +1971,12 @@ async function processGroup(browser, groupUrl, label) {
     // Campos del lote que viajan en TODOS los resultados terminales de este post
     // (publicado, preparado, dry-run y los fallos posteriores al lote), para que
     // la cola pueda decir si se repartió o no.
-    const loteCampos = { lote_grupos: lote.seleccionados, grupos_en_lista: lote.total, lote_estado: loteEstado };
+    const loteCampos = {
+      lote_grupos: lote.seleccionados,
+      grupos_en_lista: lote.total,
+      lote_estado: loteEstado,
+      lote_busqueda: LOTE_BUSQUEDA,
+    };
     const loteTexto = lote.seleccionados.length
       ? ` Lote de ${lote.seleccionados.length} grupo(s) tildado(s).`
       : '';
@@ -2166,6 +2260,7 @@ async function processGroup(browser, groupUrl, label) {
       lote_grupos: lote.seleccionados,
       grupos_en_lista: lote.total,
       lote_estado: loteEstado,
+      lote_busqueda: LOTE_BUSQUEDA,
       imagen_adjunta: imgs.attached,
       imagenes_pedidas: imgs.images,
       adjuntos_confirmados: confirmados ? 1 : 0,

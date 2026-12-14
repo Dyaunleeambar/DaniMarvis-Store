@@ -300,11 +300,13 @@ function renderResults(container, data, registeredCategories = [], projectProduc
     const uiState = folderState.uiState ||= {};
     const categoryFilter = results.querySelector('.import-filter-cat-right');
     const visibilityFilter = results.querySelector('.import-filter-vis-right');
+    const availabilityFilter = results.querySelector('.import-filter-availability-right');
     const searchFilter = results.querySelector('.import-filter-search');
     const leftList = results.querySelector('#import-list-left');
     const rightList = results.querySelector('#import-list-right');
     if (categoryFilter) uiState.catalogCategory = categoryFilter.value;
     if (visibilityFilter) uiState.catalogVisibility = visibilityFilter.value;
+    if (availabilityFilter) uiState.catalogAvailability = availabilityFilter.value;
     if (searchFilter) uiState.catalogSearch = searchFilter.value;
     if (leftList) uiState.leftListScrollTop = leftList.scrollTop;
     if (rightList) uiState.rightListScrollTop = rightList.scrollTop;
@@ -322,7 +324,6 @@ function renderResults(container, data, registeredCategories = [], projectProduc
       if (price) state.price = price.value;
       if (apply) state.apply = apply.checked;
       if (category) state.category = category.value;
-      state.visible = card.dataset.visible !== '0';
     });
   }
   if (data.message) {
@@ -447,9 +448,8 @@ function renderResults(container, data, registeredCategories = [], projectProduc
     const current = it.product ? `$${Number(it.product.current_price).toLocaleString('es-CO')}` : '—';
     const priceVal = itemState.price ?? (it.detected_price ? it.detected_price.value : (it.product ? it.product.current_price : ''));
     const checked = (itemState.apply ?? !!it.product) ? 'checked' : '';
-    const visible = itemState.visible ?? (it.product ? it.product.visible : true);
     return `
-      <div class="import-card-left" data-idx="${i}" data-state-key="${escAttr(it.stateKey || `${it.filename}::0`)}" data-filename="${escAttr(it.filename)}" data-visible="${visible ? '1' : '0'}">
+      <div class="import-card-left" data-idx="${i}" data-state-key="${escAttr(it.stateKey || `${it.filename}::0`)}" data-filename="${escAttr(it.filename)}">
         <img class="import-result-thumb import-preview-image" src="${escAttr(it.url || '')}" alt="" loading="lazy" role="button" tabindex="0" title="Clic para ampliar" aria-label="Ampliar ${escAttr(it.filename)}" />
         <div class="import-card-details">
         <div style="display:flex;align-items:center;gap:6px;font-size:.8rem;flex-wrap:wrap">
@@ -472,7 +472,6 @@ function renderResults(container, data, registeredCategories = [], projectProduc
           </select>
           <input type="number" step="any" min="1" class="imp-price form-control form-control--small" value="${priceVal}" style="max-width:100px" placeholder="Precio USD" />
           <span class="imp-current" style="font-size:.72rem;color:var(--text-muted)">actual: ${current}</span>
-          <button type="button" class="btn btn--sm btn--ghost imp-eye" title="Mostrar/ocultar en catálogo" style="padding:3px 6px;flex-shrink:0"></button>
           <button type="button" class="btn btn--sm btn--ghost imp-discard" title="Descartar" style="padding:3px 6px;color:var(--text-muted);flex-shrink:0">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
@@ -502,7 +501,7 @@ function renderResults(container, data, registeredCategories = [], projectProduc
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <div style="flex:1;min-width:0">
             <div style="font-size:.8rem;font-weight:600">${escHtml(p.name)}</div>
-            <div style="font-size:.72rem;color:var(--text-muted)">$${Number(p.price).toLocaleString('es-CO')} · ${p.category || 'sin categoría'} · stock ${p.stock}</div>
+            <div style="font-size:.72rem;color:var(--text-muted)">$${Number(p.price).toLocaleString('es-CO')} · ${p.category || 'sin categoría'} · stock ${p.stock} · ${p.availability_status === 'available' ? 'disponible' : p.availability_status === 'unavailable' ? 'agotado' : 'por confirmar'}</div>
           </div>
           <div class="import-product-actions">
             <button type="button" class="btn btn--sm btn--ghost imp-eye-right" title="${visible ? 'Ocultar del catálogo' : 'Mostrar en catálogo'}" style="padding:3px 6px;"></button>
@@ -530,7 +529,8 @@ function renderResults(container, data, registeredCategories = [], projectProduc
           Proveedor: <b>${escHtml(data.provider)}</b> · ${visibleImageCount} imagen(es) · ${validItems.filter(i => !i.error && !i.pending).length} producto(s) analizado(s)
         </div>
         ${folderState ? '' : `<label style="display:flex;align-items:center;gap:6px;font-size:.82rem;cursor:pointer">
-          <input type="checkbox" id="imp-hide-absent" /> Ocultar productos del proveedor que no aparecen
+          <input type="checkbox" id="imp-hide-absent" /> Marcar agotados los que no aparecen en estas imágenes
+          <small style="display:block;margin-left:20px;color:var(--text-muted)">Úsalo solo si cargaste el inventario completo; no oculta productos del catálogo.</small>
         </label>`}
       </div>
       <div class="import-apply-actions">
@@ -574,6 +574,12 @@ function renderResults(container, data, registeredCategories = [], projectProduc
               <option value="">Todas</option>
               <option value="1" ${uiState.catalogVisibility === '1' ? 'selected' : ''}>Visible</option>
               <option value="0" ${uiState.catalogVisibility === '0' ? 'selected' : ''}>Oculto</option>
+            </select>
+            <select class="import-filter-availability-right form-control form-control--small" style="max-width:145px" title="Filtrar por disponibilidad" aria-label="Filtrar productos por disponibilidad">
+              <option value="">Toda disponibilidad</option>
+              <option value="available" ${uiState.catalogAvailability === 'available' ? 'selected' : ''}>Disponible</option>
+              <option value="unavailable" ${uiState.catalogAvailability === 'unavailable' ? 'selected' : ''}>Agotado</option>
+              <option value="unknown" ${uiState.catalogAvailability === 'unknown' ? 'selected' : ''}>Por confirmar</option>
             </select>
             <input type="text" class="import-filter-search form-control form-control--small" style="max-width:160px" placeholder="Buscar producto..." title="Buscar por nombre" value="${escAttr(uiState.catalogSearch || '')}" />
           </div>
@@ -1213,7 +1219,6 @@ function renderResults(container, data, registeredCategories = [], projectProduc
           providerId: providerIdSel,
           images: it.url ? [it.url] : [],
           previewImage: it.url || '',
-          catalogVisible: card.dataset.visible !== '0',
           name: it.detected_name || suggestName(it.text),
           price: price || undefined,
           onCreated: async (newId) => {
@@ -1279,21 +1284,11 @@ function renderResults(container, data, registeredCategories = [], projectProduc
       state.price = card.querySelector('.imp-price')?.value ?? '';
       state.apply = card.querySelector('.imp-apply')?.checked ?? false;
       state.category = catSel.value;
-      state.visible = card.dataset.visible !== '0';
     };
     catSel.addEventListener('change', saveCardState);
     prodSel.addEventListener('change', saveCardState);
     card.querySelector('.imp-price')?.addEventListener('input', saveCardState);
     card.querySelector('.imp-apply')?.addEventListener('change', saveCardState);
-
-    const eyeBtn = card.querySelector('.imp-eye');
-    const visible = card.dataset.visible !== '0';
-    updateEyeIcon(eyeBtn, visible);
-    eyeBtn.addEventListener('click', () => {
-      card.dataset.visible = card.dataset.visible === '0' ? '1' : '0';
-      updateEyeIcon(eyeBtn, card.dataset.visible !== '0');
-      saveCardState();
-    });
 
     card.querySelector('.imp-discard').addEventListener('click', () => {
       if (folderState && card.dataset.stateKey) {
@@ -1314,21 +1309,25 @@ function renderResults(container, data, registeredCategories = [], projectProduc
   });
   const filterCatRight = results.querySelector('.import-filter-cat-right');
   const filterVisRight = results.querySelector('.import-filter-vis-right');
+  const filterAvailabilityRight = results.querySelector('.import-filter-availability-right');
   const filterSearchRight = results.querySelector('.import-filter-search');
 
   function renderRightList() {
     const scrollTop = listRight.scrollTop;
     const cat = filterCatRight.value;
     const vis = filterVisRight.value;
+    const availability = filterAvailabilityRight.value;
     const search = filterSearchRight.value.toLowerCase();
     if (folderState) {
       folderState.uiState.catalogCategory = cat;
       folderState.uiState.catalogVisibility = vis;
+      folderState.uiState.catalogAvailability = availability;
       folderState.uiState.catalogSearch = filterSearchRight.value;
     }
     const filteredProducts = providerProducts.filter(p => {
       if (cat && p.category !== cat) return false;
       if (vis && String(p.catalog_visible) !== vis) return false;
+      if (availability && (p.availability_status || 'unknown') !== availability) return false;
       if (search && !p.name.toLowerCase().includes(search)) return false;
       return true;
     });
@@ -1348,7 +1347,6 @@ function renderResults(container, data, registeredCategories = [], projectProduc
         try {
           const response = await api.toggleVisibility(product.id);
           product.catalog_visible = response.catalog_visible;
-          if (!product.catalog_visible) product.stock = 0;
           await invalidateProductsCache();
           refreshSidebarCounts();
           renderRightList();
@@ -1413,6 +1411,7 @@ function renderResults(container, data, registeredCategories = [], projectProduc
 
   filterCatRight.addEventListener('change', renderRightList);
   filterVisRight.addEventListener('change', renderRightList);
+  filterAvailabilityRight.addEventListener('change', renderRightList);
   filterSearchRight.addEventListener('input', renderRightList);
   renderRightList();
   const summary = results.querySelector('#imp-apply-summary');
@@ -1441,21 +1440,23 @@ function renderResults(container, data, registeredCategories = [], projectProduc
     const hideAbsent = document.getElementById('imp-hide-absent')?.checked || false;
     const cards = results.querySelectorAll('.import-card-left');
     const items = [];
+    const inventoryProductIds = new Set(validItems.map(item => item.product?.id).filter(Boolean));
     const appliedCards = [];
     cards.forEach(card => {
+      const productId = card.querySelector('.imp-product')?.value;
+      if (productId) inventoryProductIds.add(productId);
       const apply = card.querySelector('.imp-apply');
       if (!apply?.checked) return;
-      const productId = card.querySelector('.imp-product').value;
+      const selectedProductId = card.querySelector('.imp-product').value;
       const price = card.querySelector('.imp-price').value;
-      if (!productId) return;
+      if (!selectedProductId) return;
       const idx = Number(card.dataset.idx);
-      const product = data.products.find(p => p.id === productId);
+      const product = data.products.find(p => p.id === selectedProductId);
       const it = validItems[idx];
       items.push({
-        product_id: productId,
+        product_id: selectedProductId,
         product_name: product ? product.name : '',
         price,
-        catalog_visible: card.dataset.visible === '0' ? 0 : 1,
         filename: it ? it.filename : '',
       });
       card.dataset.applied = '1';
@@ -1470,6 +1471,7 @@ function renderResults(container, data, registeredCategories = [], projectProduc
       const res = await api.importApply({
         provider_id: providerIdSel,
         items,
+        inventory_product_ids: [...inventoryProductIds],
         hideAbsent,
         folder: sourceFolder || folder,
         ...(activeCategory ? { category: activeCategory } : {}),
@@ -1488,12 +1490,12 @@ function renderResults(container, data, registeredCategories = [], projectProduc
         const product = providerProducts.find(item => item.id === applied.product_id);
         if (product) {
           product.price = applied.price;
-          product.catalog_visible = applied.visible ? 1 : 0;
+          product.availability_status = applied.availability_status;
         }
       }
-      for (const hidden of res.hidden || []) {
-        const product = providerProducts.find(item => item.id === hidden.id);
-        if (product) product.catalog_visible = 0;
+      for (const item of res.unavailable || []) {
+        const product = providerProducts.find(entry => entry.id === item.id);
+        if (product) product.availability_status = item.availability_status;
       }
       await invalidateProductsCache();
       refreshSidebarCounts();
@@ -1501,7 +1503,7 @@ function renderResults(container, data, registeredCategories = [], projectProduc
       const deletedNote = (res.deleted || []).length
         ? ` · ${res.deleted.length} imagen(es) eliminada(s) de la carpeta`
         : '';
-      showToast(`${res.applied.length} producto(s) actualizado(s)${deletedNote}`, 'success');
+      showToast(`${res.applied.length} producto(s) actualizado(s) · ${(res.unavailable || []).length} marcado(s) agotado(s)${deletedNote}`, 'success');
       if (res.deleted && res.deleted.length) {
         const deleted = new Set(res.deleted);
         const remainingImages = rawImages.filter(image => !deleted.has(image.filename));
@@ -1532,10 +1534,10 @@ function renderResults(container, data, registeredCategories = [], projectProduc
 
 function renderSummary(el, res) {
   const appliedRows = res.applied.map(a =>
-    `<div style="font-size:.8rem">✓ <b>${escHtml(a.name || a.product_id)}</b> → $${Number(a.price).toLocaleString('es-CO')}${a.visible === false ? ' y oculto del catálogo' : ' y disponible'}</div>`
+    `<div style="font-size:.8rem">✓ <b>${escHtml(a.name || a.product_id)}</b> → $${Number(a.price).toLocaleString('es-CO')} · disponibilidad: disponible</div>`
   ).join('');
-  const hiddenRows = (res.hidden || []).map(h =>
-    `<div style="font-size:.8rem;color:#b8860b">👁 Ocultado: ${escHtml(h.name)}</div>`
+  const unavailableRows = (res.unavailable || []).map(item =>
+    `<div style="font-size:.8rem;color:#b8860b">Disponibilidad agotada: ${escHtml(item.name)} · su visibilidad no cambió</div>`
   ).join('');
   const errRows = (res.errors || []).map(e =>
     `<div style="font-size:.8rem;color:var(--error)">✗ ${escHtml(e.name || e.product_id)}: ${escHtml(e.error)}</div>`
@@ -1546,7 +1548,7 @@ function renderSummary(el, res) {
   el.innerHTML = `
     <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:4px">
       ${appliedRows || '<div style="font-size:.8rem;color:var(--text-muted)">Ningún producto aplicado</div>'}
-      ${hiddenRows}
+      ${unavailableRows}
       ${errRows}
       ${deletedRows}
       <div style="margin-top:10px;display:flex;gap:8px">

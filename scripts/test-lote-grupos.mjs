@@ -8,7 +8,7 @@
 // error se nota, y en vivo Habria que publicar 20 veces para verlo.
 import { createRequire } from 'module';
 const require_ = createRequire(import.meta.url);
-const { elegirIndicesLote } = require_('../utilidades/fb-ranking/lote_grupos.js');
+const { coincideCriterioGrupo, elegirIndicesLote } = require_('../utilidades/fb-ranking/lote_grupos.js');
 
 let fallos = 0;
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -20,7 +20,7 @@ function ok(nombre, cond, extra = '') {
 
 const N = (n) => Array.from({ length: n }, (_, i) => 'Grupo ' + (i + 1));
 
-console.log('elegirIndicesLote\n');
+console.log('elegirIndicesLote y criterio de búsqueda\n');
 
 // Sin cursor arranca del principio
 ok('sin cursor: los primeros 9', eq(elegirIndicesLote(N(173), 9, ''), [0,1,2,3,4,5,6,7,8]));
@@ -54,6 +54,9 @@ const sucios = ['💲💲Ventas Cárdenas💲💲', 'REVOLICO CIENFUEGOS OFICIAL
 ok('cursor con emoji y simbolos', eq(elegirIndicesLote(sucios, 3, '💲💲Ventas Cárdenas💲💲'), [1,2,3]));
 ok('cursor en mayusculas distintas', eq(elegirIndicesLote(N(20), 3, 'GRUPO 5'), [5,6,7]));
 ok('cursor con acentos distintos', eq(elegirIndicesLote(['Compra y Venta en CALIMETE','B','C'], 2, 'compra y venta en calimete'), [1,2]));
+ok('criterio ignora mayúsculas y acentos', coincideCriterioGrupo('💲 Compra y Venta en Cárdenas 💲', 'VENTA cardenas'));
+ok('criterio requiere todas las palabras', !coincideCriterioGrupo('Compra y venta en Matanzas', 'compra Cárdenas'));
+ok('criterio vacío deja pasar todos', coincideCriterioGrupo('Cualquier grupo', ''));
 
 // Renombrado menor (agrega un sufijo): lo cubre el fallback por substring
 ok('renombrado menor, por substring', eq(elegirIndicesLote(['Revolico Matanzas','B','C'], 2, 'Revolico Matanzas 2024'), [1,2]));

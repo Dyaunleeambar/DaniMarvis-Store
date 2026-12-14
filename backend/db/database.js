@@ -101,8 +101,11 @@ export async function initDB() {
   migratePublishText();
   migrateProviderInfo();
   migrateCatalogVisible();
+  migrateProductAvailability();
   migratePublishConfig();
   migratePublicationDate();
+  migratePublicationProductIds();
+  migratePublicationGroupSearchQuery();
   migrateExportsKind();
   migratePubQueue();
   migratePubAgenda();
@@ -241,7 +244,8 @@ function createSchema() {
       publish_text TEXT DEFAULT '',
       stock INTEGER DEFAULT 0,
       status TEXT DEFAULT 'active',
-      catalog_visible INTEGER DEFAULT 1,
+      catalog_visible INTEGER DEFAULT 0,
+      availability_status TEXT NOT NULL DEFAULT 'unknown',
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (provider_id) REFERENCES providers(id)
@@ -306,6 +310,8 @@ function createSchema() {
     CREATE TABLE IF NOT EXISTS publications (
       id TEXT PRIMARY KEY,
       product_id TEXT,
+      product_ids TEXT DEFAULT '[]',
+      group_search_query TEXT DEFAULT '',
       product_name TEXT DEFAULT '',
       publish_text TEXT DEFAULT '',
       images TEXT DEFAULT '[]',
@@ -416,6 +422,13 @@ function migrateCatalogVisible() {
   } catch (_) {}
 }
 
+function migrateProductAvailability() {
+  const columns = db.prepare('PRAGMA table_info(products)').all();
+  if (!columns.some(column => column.name === 'availability_status')) {
+    db.exec("ALTER TABLE products ADD COLUMN availability_status TEXT NOT NULL DEFAULT 'unknown'");
+  }
+}
+
 function migratePublishConfig() {
   let isNew = false;
   try {
@@ -464,6 +477,26 @@ function migratePublicationDate() {
   for (const p of pubs) {
     db.prepare("UPDATE publications SET publication_date = ? WHERE id = ?").run(p.created_at, p.id);
   }
+}
+
+function migratePublicationProductIds() {
+  try {
+    db.exec("ALTER TABLE publications ADD COLUMN product_ids TEXT DEFAULT '[]'");
+  } catch (_) {}
+  const rows = db.prepare(`
+    SELECT id, product_id FROM publications
+    WHERE product_id IS NOT NULL AND (product_ids IS NULL OR product_ids = '' OR product_ids = '[]')
+  `).all();
+  for (const row of rows) {
+    db.prepare('UPDATE publications SET product_ids = ? WHERE id = ?')
+      .run(JSON.stringify([row.product_id]), row.id);
+  }
+}
+
+function migratePublicationGroupSearchQuery() {
+  try {
+    db.exec("ALTER TABLE publications ADD COLUMN group_search_query TEXT DEFAULT ''");
+  } catch (_) {}
 }
 
 function migrateExportsKind() {

@@ -79,16 +79,43 @@ export function localReleaseTurn(account) {
 // que A lo sigue viendo igual en Ajustes; lo nuevo es que B lo lee y commitea
 // por HTTP, de modo que los lotes se reparten entre las dos cuentas sin
 // importar cuál tenga el turno.
-export function localGetLote() {
+function claveCriterioLote(criterio) {
+  return String(criterio || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function localGetLote(criterio = '') {
   const pc = readPC();
+  const key = claveCriterioLote(criterio);
+  if (key) {
+    const cursors = pc.agenda?.lote_cursors;
+    return cursors && typeof cursors === 'object' && !Array.isArray(cursors)
+      && typeof cursors[key] === 'string' ? cursors[key] : '';
+  }
   return typeof pc.agenda?.lote_desde === 'string' ? pc.agenda.lote_desde : '';
 }
 
-export function localCommitLote(ultimo) {
+export function localCommitLote(ultimo, criterio = '') {
   const pc = readPC();
-  pc.agenda = { ...(pc.agenda || {}), lote_desde: typeof ultimo === 'string' ? ultimo : '' };
+  const key = claveCriterioLote(criterio);
+  if (key) {
+    const cursors = pc.agenda?.lote_cursors;
+    pc.agenda = {
+      ...(pc.agenda || {}),
+      lote_cursors: {
+        ...(cursors && typeof cursors === 'object' && !Array.isArray(cursors) ? cursors : {}),
+        [key]: typeof ultimo === 'string' ? ultimo : '',
+      },
+    };
+  } else {
+    pc.agenda = { ...(pc.agenda || {}), lote_desde: typeof ultimo === 'string' ? ultimo : '' };
+  }
   writePC(pc);
-  return pc.agenda.lote_desde;
+  return key ? pc.agenda.lote_cursors[key] : pc.agenda.lote_desde;
 }
 
 // ---------------------------------------------------------- destino catálogo ---
@@ -209,14 +236,15 @@ export async function releaseTurn(account) {
   return localReleaseTurn(account);
 }
 
-export async function getLote() {
-  if (isClient()) return (await http('/api/coordination/lote')).lote_desde;
-  return localGetLote();
+export async function getLote(criterio = '') {
+  const query = criterio ? `?criterio=${encodeURIComponent(criterio)}` : '';
+  if (isClient()) return (await http(`/api/coordination/lote${query}`)).lote_desde;
+  return localGetLote(criterio);
 }
 
-export async function commitLote(ultimo) {
-  if (isClient()) return http('/api/coordination/lote/commit', { method: 'POST', body: { ultimo } });
-  return localCommitLote(ultimo);
+export async function commitLote(ultimo, criterio = '') {
+  if (isClient()) return http('/api/coordination/lote/commit', { method: 'POST', body: { ultimo, criterio } });
+  return localCommitLote(ultimo, criterio);
 }
 
 export async function peekDestinos(n) {

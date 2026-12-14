@@ -128,7 +128,7 @@ router.post('/ai-analysis-package', (req, res) => {
 
     const inventory = listAiInventoryImages(folder.trim());
     const products = db.prepare(`
-      SELECT id, name, category, status, stock, catalog_visible, reference_image
+      SELECT id, name, category, status, stock, catalog_visible, availability_status, reference_image
       FROM products
       WHERE provider_id = ?
       ORDER BY category, name
@@ -164,6 +164,7 @@ router.post('/ai-analysis-package', (req, res) => {
         status: product.status || '',
         stock: product.stock ?? null,
         catalog_visible: !!product.catalog_visible,
+        availability_status: product.availability_status || 'unknown',
         reference_image: referenceIsFile
           ? addAsset(referencePath, 'reference', { product_id: product.id })
           : null,

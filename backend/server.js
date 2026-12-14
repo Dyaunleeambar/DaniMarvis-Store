@@ -16,6 +16,7 @@ import { generateCatalogFile } from './lib/catalogGenerator.js';
 import { reconciliarApiKey, respaldarApiKey } from './lib/secrets.js';
 // Schedulers opcionales: solo se importan si existen, para evitar romper el start.
 import productsRouter from './routes/products.js';
+import catalogRouter from './routes/catalog.js';
 import providersRouter from './routes/providers.js';
 import salesRouter from './routes/sales.js';
 import categoriesRouter from './routes/categories.js';
@@ -117,6 +118,7 @@ app.use('/api/coordination', coordinationRouter);
 app.use('/api', authMiddleware);
 
 app.use('/api/products', productsRouter);
+app.use('/api/catalog', catalogRouter);
 app.use('/api/providers', providersRouter);
 app.use('/api/sales', salesRouter);
 app.use('/api/categories', categoriesRouter);

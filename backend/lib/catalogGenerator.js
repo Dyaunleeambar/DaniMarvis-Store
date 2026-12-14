@@ -67,10 +67,20 @@ function cardDescList(desc, productName) {
     '</ul>';
 }
 
-export async function buildCatalogHtml(products, uploadsDir) {
+export async function buildCatalogHtml(products, uploadsDir, {
+  copyLocalImages = true,
+  editorialSelectionIds = null,
+} = {}) {
+  const editorialSelectionMode = Array.isArray(editorialSelectionIds);
+  const selectedIds = new Set(editorialSelectionIds || []);
   const categories = [...new Set(products.map(p => p.category).filter(Boolean))];
 
-  if (uploadsDir && existsSync(uploadsDir)) {
+  if (!copyLocalImages) {
+    for (const p of products) {
+      const images = parseImages(p);
+      p._localImage = images.find(isLocalImage) || images[0] || '';
+    }
+  } else if (uploadsDir && existsSync(uploadsDir)) {
     const destDir = join(uploadsDir, '..', '..', 'public-catalog', 'images');
     mkdirSync(destDir, { recursive: true });
 
@@ -102,6 +112,15 @@ export async function buildCatalogHtml(products, uploadsDir) {
 
   const productCards = products.map((p, idx) => {
     const initials = escapeHtml(p.name).charAt(0).toUpperCase();
+    const editorialAttributes = editorialSelectionMode
+      ? `data-product-id="${escapeHtml(p.id)}" data-provider-id="${escapeHtml(p.provider_id || '')}" data-availability="${escapeHtml(p.availability_status || 'unknown')}" data-catalog-visible="${Number(p.catalog_visible) === 1 ? '1' : '0'}"`
+      : '';
+    const editorialSelector = editorialSelectionMode
+      ? `<label class="catalog-editorial-selector" title="Incluir o excluir del catálogo">
+          <input type="checkbox" class="catalog-editorial-checkbox" ${selectedIds.has(p.id) ? 'checked' : ''} />
+          <span>${selectedIds.has(p.id) ? 'Incluido' : 'Incluir'}</span>
+        </label>`
+      : '';
     let imgHtml;
     if (p._localImage) {
       imgHtml = `<img src="${escapeHtml(p._localImage)}" alt="${escapeHtml(p.name)}" loading="lazy" />`;
@@ -115,8 +134,8 @@ export async function buildCatalogHtml(products, uploadsDir) {
     const waLink = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
 
     return `
-      <div class="product-card" data-category="${escapeHtml(p.category || '')}" data-idx="${idx}">
-        <div class="product-card__img">${imgHtml}<span class="product-card__cat">${escapeHtml(p.category || '')}</span></div>
+      <div class="product-card" data-category="${escapeHtml(p.category || '')}" data-idx="${idx}" ${editorialAttributes}>
+        <div class="product-card__img">${imgHtml}<span class="product-card__cat">${escapeHtml(p.category || '')}</span>${editorialSelector}</div>
         <div class="product-card__body">
           <h3 class="product-card__name">${escapeHtml(p.name)}</h3>
           <div class="product-card__price">${formatCurrency(p.price)}</div>
@@ -129,13 +148,18 @@ export async function buildCatalogHtml(products, uploadsDir) {
   }).join('\n          ');
 
   const productsJson = JSON.stringify(products.map(p => ({
+    ...(editorialSelectionMode ? {
+      id: p.id,
+      provider_id: p.provider_id || '',
+      availability_status: p.availability_status || 'unknown',
+    } : {}),
     name: p.name,
     price: p.price,
     description: p.description || '',
     category: p.category || '',
     image_url: isExternalUrl(p.image_url) ? p.image_url : '',
     image_local: p._localImage || '',
-  })));
+  }))).replace(/</g, '\\u003c');
 
   const categoryBtns = categories.map(c =>
     `<button class="cat-btn" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`
@@ -364,6 +388,32 @@ export async function buildCatalogHtml(products, uploadsDir) {
       display: flex;
       flex-direction: column;
     }
+    ${editorialSelectionMode ? `
+    .catalog-editorial-selector {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border: 1px solid rgba(255,255,255,.55);
+      border-radius: 999px;
+      background: rgba(34,24,21,.82);
+      color: #fff;
+      font: 600 .72rem var(--font-sans);
+      cursor: pointer;
+      backdrop-filter: blur(5px);
+    }
+    .catalog-editorial-selector input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--rose);
+      cursor: pointer;
+    }
+    .product-card.editorial-selected { border-color: var(--rose); box-shadow: 0 0 0 2px var(--rose-glow), var(--shadow); }
+    ` : ''}
     .product-card:hover {
       box-shadow: var(--shadow-lg);
       transform: translateY(-3px);
@@ -1020,6 +1070,7 @@ export async function buildCatalogHtml(products, uploadsDir) {
 
       // Card click → preview
       grid.addEventListener('click', (e) => {
+        if (e.target.closest('.catalog-editorial-selector')) return;
         const card = e.target.closest('.product-card');
         if (!card) return;
         const idx = card.dataset.idx;
@@ -1040,6 +1091,8 @@ export async function buildCatalogHtml(products, uploadsDir) {
       // Filters
       let activeCat = 'all';
       let query = '';
+      let editorialFilter = { provider: '', availability: '', catalogVisibility: '', selection: '' };
+      const editorialMode = ${editorialSelectionMode ? 'true' : 'false'};
 
       function filter() {
         cards.forEach(card => {
@@ -1048,7 +1101,15 @@ export async function buildCatalogHtml(products, uploadsDir) {
           const desc = card.querySelector('.product-card__desc')?.textContent?.toLowerCase() || '';
           const matchCat = activeCat === 'all' || cat === activeCat;
           const matchSearch = !query || name.includes(query) || desc.includes(query);
-          card.style.display = matchCat && matchSearch ? '' : 'none';
+          const matchProvider = !editorialFilter.provider || card.dataset.providerId === editorialFilter.provider;
+          const matchAvailability = !editorialFilter.availability || card.dataset.availability === editorialFilter.availability;
+          const matchCatalogVisibility = !editorialFilter.catalogVisibility
+            || card.dataset.catalogVisible === editorialFilter.catalogVisibility;
+          const checkbox = card.querySelector('.catalog-editorial-checkbox');
+          const matchSelection = !editorialFilter.selection
+            || (editorialFilter.selection === 'included' ? checkbox?.checked : !checkbox?.checked);
+          card.style.display = matchCat && matchSearch && matchProvider && matchAvailability
+            && matchCatalogVisibility && matchSelection ? '' : 'none';
         });
         const visible = cards.filter(c => c.style.display !== 'none').length;
         const empty = grid.querySelector('.empty-msg');
@@ -1065,6 +1126,9 @@ export async function buildCatalogHtml(products, uploadsDir) {
         resultsCount.textContent = visible === total
           ? total + ' producto' + (total === 1 ? '' : 's') + ' disponibles'
           : 'Mostrando ' + visible + ' de ' + total + ' productos';
+        if (editorialMode) {
+          window.parent.postMessage({ type: 'catalog-editorial-visible-count', count: visible }, '*');
+        }
       }
       filter();
 
@@ -1082,6 +1146,59 @@ export async function buildCatalogHtml(products, uploadsDir) {
         query = search.value.toLowerCase().trim();
         filter();
       });
+
+      if (editorialMode) {
+        function sendEditorialSelection() {
+          const ids = cards
+            .filter(card => card.querySelector('.catalog-editorial-checkbox')?.checked)
+            .map(card => card.dataset.productId);
+          window.parent.postMessage({ type: 'catalog-editorial-selection', ids }, '*');
+        }
+
+        grid.addEventListener('change', (event) => {
+          const checkbox = event.target.closest('.catalog-editorial-checkbox');
+          if (!checkbox) return;
+          const card = checkbox.closest('.product-card');
+          card.classList.toggle('editorial-selected', checkbox.checked);
+          checkbox.nextElementSibling.textContent = checkbox.checked ? 'Incluido' : 'Incluir';
+          sendEditorialSelection();
+          filter();
+        });
+
+        window.addEventListener('message', (event) => {
+          if (event.source !== window.parent || !event.data || typeof event.data !== 'object') return;
+          if (event.data.type === 'catalog-editorial-filter') {
+            editorialFilter = {
+              provider: String(event.data.provider || ''),
+              availability: String(event.data.availability || ''),
+              catalogVisibility: String(event.data.catalogVisibility || ''),
+              selection: String(event.data.selection || ''),
+            };
+            filter();
+          } else if (event.data.type === 'catalog-editorial-set-visible') {
+            const included = event.data.included === true;
+            cards.filter(card => card.style.display !== 'none').forEach(card => {
+              const checkbox = card.querySelector('.catalog-editorial-checkbox');
+              checkbox.checked = included;
+              card.classList.toggle('editorial-selected', included);
+              checkbox.nextElementSibling.textContent = included ? 'Incluido' : 'Incluir';
+            });
+            sendEditorialSelection();
+            filter();
+          } else if (event.data.type === 'catalog-editorial-saved') {
+            const ids = new Set(Array.isArray(event.data.ids) ? event.data.ids : []);
+            cards.forEach(card => {
+              card.dataset.catalogVisible = ids.has(card.dataset.productId) ? '1' : '0';
+            });
+            filter();
+          }
+        });
+
+        cards.forEach(card => card.classList.toggle(
+          'editorial-selected',
+          !!card.querySelector('.catalog-editorial-checkbox')?.checked,
+        ));
+      }
 
       // Back to top
       const backToTop = document.getElementById('back-to-top');

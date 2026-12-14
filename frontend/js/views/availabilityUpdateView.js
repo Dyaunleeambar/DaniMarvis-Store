@@ -11,6 +11,10 @@ function esc(value) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+function availabilityLabel(value) {
+  return value === 'available' ? 'Disponible' : value === 'unavailable' ? 'Agotado' : 'Por confirmar';
+}
+
 export async function render(container) {
   container.innerHTML = '<div class="loading-screen" style="position:static;padding:40px"><div class="loading-spinner"></div></div>';
   try {
@@ -278,7 +282,7 @@ function renderView(container, providers, history) {
         providerId: batch.provider.id,
         images: [copiedImage.url],
         referenceImage: copiedImage.url,
-        catalogVisible: true,
+        catalogVisible: false,
         onCreated: () => refreshAnalysis('Producto creado desde la imagen; el análisis se actualizó.'),
       });
     } catch (err) {
@@ -377,8 +381,8 @@ function renderView(container, providers, history) {
     const available = changes.filter(item => item.decision === 'available');
     const unavailable = changes.filter(item => item.decision === 'unavailable');
     const unchanged = (batch.products || []).filter(item =>
-      item.decision === 'available' && item.catalog_visible
-      || item.decision === 'unavailable' && !item.catalog_visible);
+      item.decision === 'available' && item.availability_status === 'available'
+      || item.decision === 'unavailable' && item.availability_status === 'unavailable');
     const reviewProducts = (batch.products || []).filter(item => item.decision === 'review');
     const noReference = (batch.products || []).filter(item => item.decision === 'no_reference');
     const reviewItems = [
@@ -400,15 +404,15 @@ function renderView(container, providers, history) {
       <div class="card availability-update-summary">
         <h2>Vista previa · ${esc(batch.provider.name)}</h2>
         <p>${batch.analyzedImages} imágenes analizadas · ${batch.matches.length} coincidencias claras · ${batch.ambiguousImages.length} imágenes por revisar · ${batch.unmatchedImages.length} posibles productos nuevos</p>
-        <p>${available.length} pasarían a disponible · ${unavailable.length} pasarían a oculto · ${unchanged.length} ya tienen el estado esperado</p>
+        <p>${available.length} pasarían a disponible · ${unavailable.length} pasarían a agotado · ${unchanged.length} ya tienen el estado esperado</p>
         ${hasErrors ? `<div class="availability-update-errors">
           <b>No se puede aplicar mientras existan errores de lectura.</b>
           ${[...(batch.imageErrors || []), ...(batch.productErrors || [])].map(error => `<div>${esc(error)}</div>`).join('')}
         </div>` : ''}
       </div>
-      ${makeFilteredSection('Pasarían a disponible', 'available', available, item => productRow(item, `${item.catalog_visible ? 'Visible' : 'Oculto'} → Disponible`))}
-      ${makeFilteredSection('Pasarían a oculto (agotado)', 'unavailable', unavailable, item => productRow(item, `${item.catalog_visible ? 'Visible' : 'Oculto'} → Agotado`))}
-      ${makeFilteredSection('Ya tienen el estado esperado', 'unchanged', unchanged, item => productRow(item, item.catalog_visible ? 'Visible/disponible' : 'Oculto/no disponible'))}
+      ${makeFilteredSection('Pasarían a disponible', 'available', available, item => productRow(item, `${availabilityLabel(item.availability_status)} → Disponible`))}
+      ${makeFilteredSection('Pasarían a agotado', 'unavailable', unavailable, item => productRow(item, `${availabilityLabel(item.availability_status)} → Agotado`))}
+      ${makeFilteredSection('Ya tienen la disponibilidad esperada', 'unchanged', unchanged, item => productRow(item, availabilityLabel(item.availability_status)))}
       ${makeFilteredSection(
         'Productos por revisar',
         'review',
@@ -459,7 +463,7 @@ function renderView(container, providers, history) {
       </section>` : ''}
       <div class="card availability-update-confirm">
         <label><input id="update-confirm-complete" type="checkbox" ${applied ? 'disabled' : ''} />
-          Confirmo que las imágenes incluyen todos los productos disponibles publicados hoy por este proveedor.
+          Confirmo que las imágenes incluyen todos los productos que este proveedor tiene disponibles hoy.
         </label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px">
           ${applied

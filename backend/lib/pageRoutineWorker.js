@@ -89,7 +89,7 @@ export function parseTimes(times) {
 
 /* ─── Pool de productos ─────────────────────────────────────── */
 
-function productPool(routine) {
+export function productPool(routine) {
   const db = getDB();
   let ids = [];
   try { ids = JSON.parse(routine.products || '[]'); } catch {}
@@ -97,11 +97,11 @@ function productPool(routine) {
   if (Array.isArray(ids) && ids.length > 0) {
     const placeholders = ids.map(() => '?').join(',');
     products = db.prepare(
-      `SELECT * FROM products WHERE id IN (${placeholders}) AND status = 'active' ORDER BY name ASC`
+      `SELECT * FROM products WHERE id IN (${placeholders}) AND status = 'active' AND availability_status = 'available' ORDER BY name ASC`
     ).all(...ids);
   } else {
     products = db.prepare(
-      "SELECT * FROM products WHERE status = 'active' AND catalog_visible = 1 ORDER BY name ASC"
+      "SELECT * FROM products WHERE status = 'active' AND catalog_visible = 1 AND availability_status = 'available' ORDER BY name ASC"
     ).all();
   }
   return products;
