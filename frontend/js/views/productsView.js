@@ -387,6 +387,7 @@ export async function openProductForm(product, options = {}) {
   const presetImages = Array.isArray(options.images) ? [...options.images] : [];
   const previewImage = options.previewImage || '';
   const initialReferenceImage = product?.reference_image || options.referenceImage || '';
+  const initialAdvertisingImage = product?.advertising_image || '';
   const onCreated = options.onCreated;
   const onSaved = options.onSaved;
   const initialImages = product?.images ? [...product.images] : presetImages;
@@ -516,6 +517,25 @@ export async function openProductForm(product, options = {}) {
         <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:4px">Imagen usada solo para comparar disponibilidad; no se publica en la galería del catálogo.</small>
       </div>
       <div class="form-group">
+        <label>Imagen publicitaria</label>
+        <input type="hidden" name="advertising_image" id="product-advertising-image" value="${escAttr(initialAdvertisingImage)}" />
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <div id="product-advertising-preview" class="product-advertising-preview" style="width:76px;height:76px;border:1px dashed var(--border);border-radius:8px;display:grid;place-items:center;overflow:hidden;background:var(--bg)" ${initialAdvertisingImage ? 'role="button" tabindex="0" title="Clic para ampliar"' : ''} aria-label="${initialAdvertisingImage ? 'Ampliar imagen publicitaria' : 'Sin imagen publicitaria'}">
+            ${initialAdvertisingImage ? `<img src="${escAttr(initialAdvertisingImage)}" alt="Imagen publicitaria" style="width:100%;height:100%;object-fit:cover" />` : '<span style="font-size:.68rem;color:var(--text-muted);text-align:center">Sin imagen</span>'}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="text" id="product-advertising-url" class="form-control" placeholder="URL de la imagen publicitaria" style="width:220px" />
+            <button type="button" class="btn btn--secondary btn--sm" id="product-advertising-url-add">Agregar URL</button>
+            <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0">
+              Cargar imagen
+              <input type="file" accept="image/*" id="product-advertising-file" style="display:none" />
+            </label>
+            <button type="button" class="btn btn--ghost btn--sm" id="product-advertising-clear" ${initialAdvertisingImage ? '' : 'disabled'}>Quitar</button>
+          </div>
+        </div>
+        <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:4px">Imagen diseñada para redes sociales. Puede vincularse desde el Planificador sin volver a subirla.</small>
+      </div>
+      <div class="form-group">
         <label>Texto de publicación</label>
         <textarea name="publish_text" class="form-control" id="product-publish-text" placeholder="Copiado para WhatsApp, Facebook, etc." style="min-height:120px">${escHtml(product?.publish_text || '')}</textarea>
         <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
@@ -621,6 +641,12 @@ export async function openProductForm(product, options = {}) {
   const referenceFileInput = document.getElementById('product-reference-file');
   const referencePreview = document.getElementById('product-reference-preview');
   const referenceClearButton = document.getElementById('product-reference-clear');
+  const advertisingImageInput = document.getElementById('product-advertising-image');
+  const advertisingUrlInput = document.getElementById('product-advertising-url');
+  const advertisingUrlButton = document.getElementById('product-advertising-url-add');
+  const advertisingFileInput = document.getElementById('product-advertising-file');
+  const advertisingPreview = document.getElementById('product-advertising-preview');
+  const advertisingClearButton = document.getElementById('product-advertising-clear');
   let dragIndex = null;
 
   function renderReferenceImage(url) {
@@ -666,6 +692,55 @@ export async function openProductForm(product, options = {}) {
     }
   });
   referenceClearButton?.addEventListener('click', () => renderReferenceImage(''));
+
+  function renderAdvertisingImage(url) {
+    advertisingImageInput.value = url;
+    advertisingPreview.innerHTML = url
+      ? `<img src="${escAttr(url)}" alt="Imagen publicitaria" style="width:100%;height:100%;object-fit:cover" />`
+      : '<span style="font-size:.68rem;color:var(--text-muted);text-align:center">Sin imagen</span>';
+    advertisingPreview.setAttribute('aria-label', url ? 'Ampliar imagen publicitaria' : 'Sin imagen publicitaria');
+    advertisingPreview.title = url ? 'Clic para ampliar' : '';
+    if (url) {
+      advertisingPreview.setAttribute('role', 'button');
+      advertisingPreview.tabIndex = 0;
+    } else {
+      advertisingPreview.removeAttribute('role');
+      advertisingPreview.removeAttribute('tabindex');
+    }
+    advertisingClearButton.disabled = !url;
+  }
+
+  advertisingPreview?.addEventListener('click', () => {
+    if (advertisingImageInput.value) window._openLightbox([advertisingImageInput.value]);
+  });
+  advertisingPreview?.addEventListener('keydown', (event) => {
+    if ((event.key === 'Enter' || event.key === ' ') && advertisingImageInput.value) {
+      event.preventDefault();
+      window._openLightbox([advertisingImageInput.value]);
+    }
+  });
+  advertisingUrlButton?.addEventListener('click', () => {
+    const url = advertisingUrlInput.value.trim();
+    if (!url) return showToast('Ingresá una URL de imagen publicitaria', 'warning');
+    renderAdvertisingImage(url);
+    advertisingUrlInput.value = '';
+  });
+  advertisingFileInput?.addEventListener('change', async () => {
+    const file = advertisingFileInput.files?.[0];
+    if (!file) return;
+    try {
+      advertisingFileInput.disabled = true;
+      const result = await api.uploadImage(file);
+      renderAdvertisingImage(result.url);
+      showToast('Imagen publicitaria cargada', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      advertisingFileInput.disabled = false;
+      advertisingFileInput.value = '';
+    }
+  });
+  advertisingClearButton?.addEventListener('click', () => renderAdvertisingImage(''));
 
   function renderThumbs() {
     thumbsContainer.innerHTML = productImages.map((url, i) =>
@@ -863,6 +938,7 @@ export async function openProductForm(product, options = {}) {
     data.commission_value = parseFloat(data.commission_value) || 0;
     data.images = productImages;
     data.reference_image = referenceImageInput.value;
+    data.advertising_image = advertisingImageInput.value;
     const catalogCb = e.target.querySelector('[name="catalog_visible"]');
     data.catalog_visible = catalogCb && catalogCb.checked ? 1 : 0;
 

@@ -9,7 +9,7 @@ function normalizeText(value) {
     .trim();
 }
 
-function zonasPorProveedor(providerName) {
+export function obtenerZonasEnvio(providerName) {
   const provider = normalizeText(providerName);
   if (provider.includes('erika') || provider.includes('melanie')) {
     return 'Matanzas, Cienfuegos y Villa Clara';
@@ -17,7 +17,15 @@ function zonasPorProveedor(providerName) {
   if (provider.includes('lorena') || provider.includes('pascua')) {
     return 'Matanzas y Cienfuegos';
   }
-  throw new Error(`No hay zonas de envío configuradas para el proveedor "${providerName || 'desconocido'}".`);
+  return null;
+}
+
+function zonasPorProveedor(providerName) {
+  const zones = obtenerZonasEnvio(providerName);
+  if (!zones) {
+    throw new Error(`No hay zonas de envío configuradas para el proveedor "${providerName || 'desconocido'}".`);
+  }
+  return zones;
 }
 
 function categoriaInfo(category) {

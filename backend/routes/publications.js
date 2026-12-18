@@ -3,7 +3,8 @@ import { v4 as uuid } from 'uuid';
 import { getDB } from '../db/database.js';
 import { publishToFacebook, publishToInstagram } from '../lib/facebook.js';
 import { registrarPlan } from '../lib/plans.js';
-import { advanceDestinos, catalogo, upsertCatalogo } from '../lib/coordination.js';
+import { advanceDestinos, catalogo, upsertCatalogo, peekDestinos } from '../lib/coordination.js';
+import { transaccion } from '../db/database.js';
 
 const router = Router();
 
@@ -247,6 +248,117 @@ router.post('/:id/duplicate', (req, res) => {
 
   const copy = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
   res.status(201).json(decoratePublication(copy));
+});
+
+router.post('/:id/duplicate-schedules', async (req, res) => {
+  const db = getDB();
+  const orig = db.prepare('SELECT * FROM publications WHERE id = ?').get(req.params.id);
+  if (!orig) return res.status(404).json({ error: 'Publicación no encontrada' });
+
+  const { schedules, rotate_groups } = req.body || {};
+  if (!Array.isArray(schedules) || schedules.length < 1 || schedules.length > 100) {
+    return res.status(400).json({ error: 'Indicá entre 1 y 100 horarios para duplicar la publicación' });
+  }
+  if (typeof rotate_groups !== 'boolean') {
+    return res.status(400).json({ error: 'Indicá si los duplicados deben rotar grupos o conservar los destinos originales' });
+  }
+
+  const seen = new Set();
+  const normalizedSchedules = [];
+  for (const schedule of schedules) {
+    const date = new Date(String(schedule?.scheduled_at || ''));
+    if (Number.isNaN(date.getTime())) {
+      return res.status(400).json({ error: 'Hay un horario inválido' });
+    }
+    if (date.getTime() <= Date.now()) {
+      return res.status(400).json({ error: 'No se puede duplicar una publicación en una fecha u hora ya pasada' });
+    }
+    const iso = date.toISOString();
+    if (seen.has(iso)) {
+      return res.status(400).json({ error: 'No puedes agregar el mismo horario más de una vez' });
+    }
+    seen.add(iso);
+    normalizedSchedules.push(iso);
+  }
+
+  let rotation = [];
+  if (rotate_groups) {
+    try {
+      const peek = await peekDestinos(normalizedSchedules.length);
+      rotation = Array.isArray(peek?.grupos) ? peek.grupos : [];
+    } catch (err) {
+      return res.status(502).json({ error: 'No se pudo obtener la rotación de grupos: ' + err.message });
+    }
+    if (rotation.length < normalizedSchedules.length) {
+      return res.status(400).json({
+        error: `Solo hay ${rotation.length} grupo(s) disponibles para ${normalizedSchedules.length} horario(s)`,
+      });
+    }
+  }
+
+  const vivos = rotate_groups ? [] : db.prepare(`
+    SELECT group_name, group_url, variant_index, variant_text, images, pending_approval
+    FROM publication_queue
+    WHERE publication_id = ? AND status IN ('pending', 'published')
+    ORDER BY scheduled_at ASC, created_at ASC
+  `).all(orig.id);
+
+  const copies = [];
+  try {
+    transaccion(db, () => {
+      for (let index = 0; index < normalizedSchedules.length; index++) {
+        const iso = normalizedSchedules[index];
+        const copyId = uuid();
+        db.prepare(`
+          INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(copyId, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '',
+          orig.product_name, orig.publish_text, orig.images || '[]', iso);
+
+        if (rotate_groups) {
+          const group = rotation[index];
+          db.prepare(`
+            INSERT INTO publication_queue
+              (id, publication_id, group_name, group_url, status, scheduled_at,
+               variant_index, variant_text, images, pending_approval)
+            VALUES (?, ?, ?, ?, 'pending', ?, 0, '', NULL, 0)
+          `).run(uuid(), copyId, group.name, group.url || '', iso);
+          copies.push({ id: copyId, scheduled_at: iso, group_name: group.name, rotated: true });
+        } else {
+          for (const destination of vivos) {
+            db.prepare(`
+              INSERT INTO publication_queue
+                (id, publication_id, group_name, group_url, status, scheduled_at,
+                 variant_index, variant_text, images, pending_approval)
+              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+            `).run(uuid(), copyId, destination.group_name, destination.group_url,
+              iso, destination.variant_index ?? 0, destination.variant_text || '',
+              destination.images || '[]', destination.pending_approval ?? 0);
+          }
+          copies.push({
+            id: copyId,
+            scheduled_at: iso,
+            destinations: vivos.length,
+            rotated: false,
+          });
+        }
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'No se pudieron crear los duplicados: ' + err.message });
+  }
+
+  if (rotate_groups) {
+    try {
+      await advanceDestinos(normalizedSchedules.length);
+    } catch (err) {
+      // El batch ya quedó creado. El cursor puede ponerse al día al repetir la
+      // rotación; no revertimos copias ya confirmadas.
+      console.error('[Publications] No se pudo avanzar el cursor de rotación:', err);
+    }
+  }
+
+  res.status(201).json({ copies, total: copies.length });
 });
 
 /**

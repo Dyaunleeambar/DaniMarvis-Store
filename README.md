@@ -140,7 +140,7 @@ El modelo de datos vive en `backend/db/database.js`. Las tablas principales son:
 | Tabla | Campos clave | Notas |
 |---|---|---|
 | `providers` | `id`, `name`, `contact`, `phone`, `email`, `commission_rate`, `info`, `notes` | Proveedores de productos |
-| `products` | `id`, `name`, `description`, `category`, `price`, `commission_type`, `commission_value`, `commission_currency`, `warranty`, `provider_id`, `image_url`, `reference_image`, `publish_text`, `stock`, `status`, `catalog_visible`, `availability_status` | Catálogo de productos. FK → `providers.id` |
+| `products` | `id`, `name`, `description`, `category`, `price`, `commission_type`, `commission_value`, `commission_currency`, `warranty`, `provider_id`, `image_url`, `reference_image`, `advertising_image`, `publish_text`, `stock`, `status`, `catalog_visible`, `availability_status` | Catálogo de productos. FK → `providers.id` |
 | `sales` | `id`, `product_id`, `provider_id`, `client_name`, `client_phone`, `client_address`, `quantity`, `unit_price`, `total_amount`, `commission_amount`, `commission_paid`, `exchange_rate`, `delivery_method`, `delivery_status`, `warranty_end` | Ventas. FK → `products.id`, `providers.id` |
 | `users` | `id`, `username`, `name`, `password`, `role` | Autenticación (password en scrypt) |
 | `settings` | `id` (CHK=1), `exchange_rate`, `auth_secret`, `publish_config` (JSON) | Configuración global |
@@ -395,6 +395,7 @@ Response: { "user": {...}, "token": "..." }
 | `images` | TEXT | Array JSON de URLs de imágenes |
 | `image_url` | TEXT | URL de imagen principal (legacy) |
 | `reference_image` | TEXT | Imagen de referencia usada para comparar inventarios |
+| `advertising_image` | TEXT | Imagen promocional asociada al producto para redes sociales |
 | `publish_text` | TEXT | Texto generado para publicación |
 | `catalog_visible` | INTEGER | 1 = visible en catálogo, 0 = oculto |
 | `availability_status` | TEXT | `available`, `unavailable` o `unknown` (valor inicial); disponibilidad informada/verificada del proveedor, independiente del stock y de la visibilidad |
@@ -908,9 +909,7 @@ Si el producto se llama "Nevera No Frost 300L", coincide con ambas keywords de F
 
 ## Generación e importación de imágenes
 
-La sección **Exportaciones → Imágenes** conserva el generador local de imágenes promocionales, la generación opcional de fondos con Pollinations y la importación de imágenes terminadas desde una carpeta.
-
-Se retiraron los perfiles visuales por proveedor y el antiguo generador de prompts para copiar a ChatGPT (familias, variantes y rotación). La nueva solución de prompts y el estilo visual común se definirán cuando se incorpore el nuevo contexto técnico visual. Mientras tanto, las imágenes producidas externamente pueden importarse desde esta sección.
+La sección **Exportaciones → Imágenes** conserva el generador local de imágenes promocionales, la generación opcional de fondos con Pollinations y la importación de imágenes terminadas desde una carpeta. Cada producto también permite copiar un prompt publicitario con sus datos de ficha, código de proveedor, garantía y envío confirmado. El prompt limita los bullets a las siete primeras características, pide una columna izquierda separada del producto y que el texto se reduzca a lo mínimo legible sin alterar los datos. El footer muestra precio y contacto de WhatsApp en la primera línea, garantía, envío y “Producto Nuevo” en la segunda; no solicita frases CTA ni eslóganes.
 
 ---
 
@@ -961,12 +960,35 @@ node scripts/generate-catalog.js
 
 El sistema permite crear publicaciones y publicarlas directamente en Facebook e Instagram.
 
+### Filtros del Planificador
+
+El modal **Planificador** usa filtros independientes para construir el lote de productos:
+
+- **Proveedor** y **Categoría** acotan la lista por clasificación.
+- **Disponibilidad** filtra `available`, `unavailable` o `unknown` (Disponible, Agotado o Por confirmar). Por defecto se muestran los productos disponibles.
+- **Visibilidad en catálogo** filtra si el producto está publicado u oculto en el catálogo público. Esta decisión no modifica su disponibilidad.
+- **Estado** muestra productos activos por defecto; también permite elegir todos los estados o solo archivados.
+
+Los filtros no reemplazan el lote ya seleccionado: pueden cambiar la lista visible y **Añadir resultados filtrados** agrega los coincidencias sin quitar los productos que ya estaban seleccionados. La cantidad de stock se mantiene como un dato independiente y no se usa como sinónimo de disponibilidad.
+
 ### Flujo de publicación
 
 1. **Crear publicación** — Asocia un producto, genera o escribe el texto de publicación, agrega imágenes.
 2. **Generar texto con IA** — Usa la configuración de IA para generar automáticamente un texto de publicación basado en la plantilla configurada.
 3. **Reordenar** — Cambiar el orden de las publicaciones con drag-and-drop.
 4. **Publicar** — Envía la publicación a Facebook (Graph API) o Instagram.
+
+### Duplicado múltiple desde el calendario
+
+El botón **Duplicar** del detalle o de una fila del calendario abre un modal específico. Permite:
+
+- Añadir varios horarios de forma independiente.
+- Bloquear fechas u horas pasadas y horarios repetidos.
+- Crear todas las copias dentro de una sola operación.
+- Conservar los destinos actuales de la publicación original.
+- Activar **Rotar grupos** para asignar cada duplicado al siguiente grupo disponible del catálogo.
+
+La publicación original no se modifica ni se mueve. Cada copia conserva su texto e imágenes, recibe sus propios destinos y puede reprogramarse o eliminarse por separado. La rotación usa el mismo cursor compartido que las demás rutinas de distribución.
 
 ### Configuración necesaria
 

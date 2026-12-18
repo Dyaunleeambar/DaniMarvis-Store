@@ -82,8 +82,14 @@ console.log('\n3. ninguna acción deja el modal cerrado y sin repintar');
   // el calendario que estaba DEBAJO.
   for (const h of ['_agendaEliminar', '_agendaDesarmar', '_agendaDuplicar', '_agendaDescartarDestino']) {
     const c = cuerpo(h);
-    ok(`${h} vuelve a pintar el modal`, /volverAlContexto/.test(c));
-    ok(`${h} ya no cierra y abandona`, !/closeModal\(true\);\s*\n\s*await cargar\(\);/.test(c));
+    if (h === '_agendaDuplicar') {
+      ok('duplicar abre el modal de horarios', /Duplicar publicación/.test(c));
+      ok('duplicar permite agregar horarios', /Agregar otro horario/.test(c));
+      ok('duplicar conserva la opción de rotar grupos', /Rotar grupos/.test(c));
+    } else {
+      ok(`${h} vuelve a pintar el modal`, /volverAlContexto/.test(c));
+      ok(`${h} ya no cierra y abandona`, !/closeModal\(true\);\s*\n\s*await cargar\(\);/.test(c));
+    }
   }
   // El toast que confirma la acción es la mitad de la otra mitad del arreglo: sin él
   // el repintado pasa desapercibido y el usuario no sabe si la acción entró.

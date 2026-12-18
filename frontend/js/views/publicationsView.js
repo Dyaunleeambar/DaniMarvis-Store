@@ -2,6 +2,7 @@ import { api } from '../db/api.js';
 import { openModal, closeModal, setModalCloseGuard, showToast, confirmDialog } from '../core/app.js';
 import { formatDate, formatDateTime, formatDateInput, localInputToUtc, debounce } from '../utils/utils.js';
 import { generarVersionesPublicacion } from '../utils/publicationTextTemplates.js';
+import { findPublicationTextConflicts } from '../utils/publicationTextConflicts.js';
 
 function escHtml(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -748,6 +749,7 @@ function verDia(fecha, { silencioso = false } = {}) {
   // agenda de nuevo en el horario nuevo. Ver _agendaDistribuir.
   const repartibles = evs;
   listaDia = { fecha, eventos: repartibles };
+  const conflictosTexto = findPublicationTextConflicts(agenda?.eventos || []);
   openModal(`
     <div class="modal-header">
       <h2>${escHtml(formatDate(fecha))}</h2>
@@ -760,6 +762,7 @@ function verDia(fecha, { silencioso = false } = {}) {
       <div class="agenda-destinos">
         ${evs.map(e => {
           const fechaActual = e.fecha ? formatDateInput(e.fecha) : '';
+          const conflictos = conflictosTexto.get(e.id) || [];
           const thumb = e.images?.length
             ? `<img src="${escAttr(e.images[0])}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:0 0 56px;align-self:center" />`
             : '';
@@ -780,15 +783,29 @@ function verDia(fecha, { silencioso = false } = {}) {
               ${accion(`window._agendaEliminar('${e.id}')`, 'Eliminar publicación', 'btn--danger',
                 `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`)}
             </div>`;
+          const avisoConflicto = conflictos.length
+            ? `<div style="margin-top:5px;padding:6px 8px;border:1px solid var(--warning,#d99b18);border-radius:6px;background:rgba(217,155,24,.10);font-size:.72rem;color:var(--text-secondary)">
+                <strong style="color:var(--warning,#a66a00)">Texto repetido antes de 1 hora:</strong>
+                ${conflictos.map(conflicto => {
+                  const distancia = conflicto.minutes === 0 ? 'menos de 1 min' : `${conflicto.minutes} min`;
+                  return `<div>${escHtml(conflicto.group_name)} · ${distancia} de “${escHtml(conflicto.other_name)}” (${escHtml(formatDateTime(new Date(conflicto.other_at).toISOString()))})</div>`;
+                }).join('')}
+                <button type="button" class="btn btn--sm btn--secondary" style="margin-top:5px"
+                  onclick="window._agendaReprogramar('${e.id}', '${escAttr(fechaActual)}')">Reprogramar publicación</button>
+              </div>`
+            : '';
           return `<div class="agenda-destino" style="align-items:stretch">
             <span class="agenda-dia-dot agenda-dia-dot--${e.estado}" title="${escAttr(etiquetaEstado(e.estado))}"></span>
             ${thumb}
-            <button class="agenda-destino-cuerpo" style="cursor:pointer;text-align:left;border:0;background:none;padding:0;font:inherit;color:inherit"
-              title="Ver detalle" onclick="closeModal(true);window._agendaDetalle('${e.id}')">
-              <div class="agenda-destino-nombre">${escHtml(e.hora_local || '')} · ${escHtml(e.product_name || truncate(e.publish_text, 40))}</div>
-              <div class="agenda-destino-notas">${escHtml(etiquetaEstado(e.estado))}${vivosDe(e) ? ' · ' + vivosDe(e) + ' grupo(s)' : ' · sin agendar'}</div>
-              <span style="font-size:.72rem;color:var(--rose);text-decoration:underline">Ver detalle →</span>
-            </button>
+            <div class="agenda-destino-cuerpo">
+              <button style="cursor:pointer;text-align:left;border:0;background:none;padding:0;font:inherit;color:inherit"
+                title="Ver detalle" onclick="closeModal(true);window._agendaDetalle('${e.id}')">
+                <div class="agenda-destino-nombre">${escHtml(e.hora_local || '')} · ${escHtml(e.product_name || truncate(e.publish_text, 40))}</div>
+                <div class="agenda-destino-notas">${escHtml(etiquetaEstado(e.estado))}${vivosDe(e) ? ' · ' + vivosDe(e) + ' grupo(s)' : ' · sin agendar'}</div>
+                <span style="font-size:.72rem;color:var(--rose);text-decoration:underline">Ver detalle →</span>
+              </button>
+              ${avisoConflicto}
+            </div>
             ${acciones}
           </div>`;
         }).join('')}
@@ -1354,17 +1371,184 @@ window._agendaReprogramar = function (id, actual) {
 
 window._agendaDuplicar = async function (id) {
   const ctx = modalAgendaCtx;
-  try {
-    await api.duplicatePublication(id);
-    showToast('Publicación duplicada como material. Abrí el Planificador para elegirle hora y grupos.', 'success');
-    // Antes solo recargaba los datos y dejaba el modal con el HTML viejo: la
-    // duplicación se hacía en la base pero no se veía hasta refrescar la aplicación
-    // a mano. Ahora se repinta el modal en el que estabas.
-    const voltou = await volverAlContexto(ctx);
-    if (!voltou) closeModal(true);
-  } catch (err) {
-    showToast(err.message, 'error');
+  const ev = (agenda?.eventos || []).find(item => item.id === id);
+  if (!ev) {
+    showToast('La publicación ya no está disponible en el rango visible', 'warning');
+    return;
   }
+
+  const now = new Date();
+  let defaultDate = new Date(ev.fecha ? ev.fecha : now);
+  if (Number.isNaN(defaultDate.getTime()) || defaultDate.getTime() <= now.getTime()) {
+    defaultDate = new Date(now.getTime() + 3600000);
+    defaultDate.setMinutes(0, 0, 0);
+  }
+
+  const initialSchedule = formatDateInput(defaultDate.toISOString());
+  let schedules = [{ id: 1, value: initialSchedule }];
+  let nextScheduleId = 2;
+
+  closeModal(true);
+  openModal(`
+    <div class="modal-header">
+      <h2>Duplicar publicación</h2>
+      <button class="modal-close" onclick="closeModal()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">
+        ${ev.images?.[0] ? `<img src="${escAttr(ev.images[0])}" alt="" style="width:52px;height:52px;border-radius:7px;object-fit:cover" />` : ''}
+        <div style="min-width:0">
+          <strong style="display:block;font-size:.88rem">${escHtml(ev.product_name || truncate(ev.publish_text, 70))}</strong>
+          <small style="color:var(--text-muted)">Actual: ${escHtml(formatDateTime(ev.fecha))}</small>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <label style="font-weight:600;font-size:.82rem">Horarios del duplicado</label>
+        <button type="button" class="btn btn--sm btn--secondary" id="dup-schedule-add">Agregar otro horario</button>
+      </div>
+      <div id="dup-schedule-list" style="display:flex;flex-direction:column;gap:8px"></div>
+
+      <label style="display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding:10px;border:1px solid var(--border);border-radius:8px;cursor:pointer">
+        <input type="checkbox" id="dup-schedule-rotate" style="margin-top:2px" />
+        <span>
+          <strong style="font-size:.82rem">Rotar grupos</strong>
+          <small style="display:block;color:var(--text-muted);margin-top:2px">
+            Cada duplicado se asignará al siguiente grupo disponible del catálogo. Si no se activa, conservará los destinos actuales de esta publicación.
+          </small>
+        </span>
+      </label>
+      <div id="dup-schedule-summary" style="margin-top:10px;font-size:.78rem;color:var(--text-secondary)"></div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn--secondary" onclick="closeModal()">Cancelar</button>
+      <button type="button" class="btn btn--primary" id="dup-schedule-save">Crear duplicados</button>
+    </div>
+  `);
+
+  const listEl = document.getElementById('dup-schedule-list');
+  const rotateEl = document.getElementById('dup-schedule-rotate');
+  const saveEl = document.getElementById('dup-schedule-save');
+  const summaryEl = document.getElementById('dup-schedule-summary');
+
+  const snapshot = () => JSON.stringify({
+    schedules: schedules.map(schedule => schedule.value).sort(),
+    rotate: rotateEl.checked,
+  });
+  setModalCloseGuard(async () => {
+    if (snapshot() === JSON.stringify({ schedules: [initialSchedule].sort(), rotate: false })) return true;
+    return confirmDialog('¿Descartar los horarios sin guardar?', {
+      title: 'Cambios sin guardar',
+      confirmText: 'Descartar',
+      danger: true,
+    });
+  });
+
+  const validateSchedules = () => {
+    const seen = new Set();
+    const errors = [];
+    const now = Date.now();
+    for (const schedule of schedules) {
+      const date = new Date(schedule.value);
+      if (!schedule.value || Number.isNaN(date.getTime())) {
+        errors.push('Hay un horario sin completar');
+      } else if (date.getTime() <= now) {
+        errors.push('No puedes usar una fecha u hora ya pasada');
+      } else if (seen.has(schedule.value)) {
+        errors.push('Hay horarios repetidos');
+      } else {
+        seen.add(schedule.value);
+      }
+    }
+    return errors;
+  };
+
+  const paintSchedules = () => {
+    listEl.innerHTML = schedules.map((schedule, index) => `
+      <div class="dup-schedule-row" data-schedule-id="${schedule.id}" style="display:flex;align-items:flex-end;gap:8px;padding:8px;border:1px solid var(--border);border-radius:8px">
+        <div style="flex:1">
+          <label style="display:block;font-size:.72rem;color:var(--text-muted);margin-bottom:4px">Horario ${index + 1}</label>
+          <input type="datetime-local" class="form-control dup-schedule-input" value="${escAttr(schedule.value)}" ${index === 0 ? 'autofocus' : ''} />
+        </div>
+        <button type="button" class="btn btn--ghost btn--sm dup-schedule-remove" ${schedules.length === 1 ? 'disabled' : ''} title="Quitar horario" aria-label="Quitar horario ${index + 1}">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('.dup-schedule-input').forEach(input => {
+      input.addEventListener('change', () => {
+        const row = input.closest('[data-schedule-id]');
+        const schedule = schedules.find(item => item.id === Number(row.dataset.scheduleId));
+        if (schedule) schedule.value = input.value;
+        updateSummary();
+      });
+    });
+    listEl.querySelectorAll('.dup-schedule-remove').forEach(button => {
+      button.addEventListener('click', () => {
+        const row = button.closest('[data-schedule-id]');
+        schedules = schedules.filter(item => item.id !== Number(row.dataset.scheduleId));
+        paintSchedules();
+        updateSummary();
+      });
+    });
+    updateSummary();
+  };
+
+  const updateSummary = () => {
+    const errors = validateSchedules();
+    summaryEl.innerHTML = errors.length
+      ? `<span style="color:var(--error)">${escHtml(errors[0])}</span>`
+      : `${schedules.length} duplicado(s) se crearán${rotateEl.checked ? ' con grupos rotativos' : ' con los destinos actuales'}.`;
+    saveEl.disabled = errors.length > 0;
+  };
+
+  document.getElementById('dup-schedule-add').addEventListener('click', () => {
+    if (schedules.length >= 100) {
+      showToast('Máximo 100 horarios por duplicado', 'warning');
+      return;
+    }
+    let next = new Date();
+    if (schedules.length) {
+      next = new Date(schedules[schedules.length - 1].value || Date.now());
+      if (Number.isNaN(next.getTime())) next = new Date();
+      next = new Date(next.getTime() + 3600000);
+    }
+    next.setSeconds(0, 0);
+    schedules.push({ id: nextScheduleId++, value: formatDateInput(next.toISOString()) });
+    paintSchedules();
+  });
+
+  rotateEl.addEventListener('change', updateSummary);
+  paintSchedules();
+
+  saveEl.addEventListener('click', async () => {
+    const errors = validateSchedules();
+    if (errors.length) {
+      showToast(errors[0], 'error');
+      return;
+    }
+
+    saveEl.disabled = true;
+    saveEl.textContent = 'Creando duplicados…';
+    try {
+      const payload = schedules.map(schedule => ({
+        scheduled_at: localInputToUtc(schedule.value),
+      }));
+      const result = await api.duplicatePublicationSchedules(id, payload, rotateEl.checked);
+      showToast(`${result.total} duplicado(s) creado(s)`, 'success');
+      closeModal(true);
+      await cargar();
+      modalAgendaCtx = ctx?.tipo === 'detalle' && ctx.id === id ? ctx : null;
+      if (ctx?.tipo === 'detalle' && ctx.id === id) await volverAlContexto(ctx);
+    } catch (err) {
+      showToast(err.message, 'error');
+      saveEl.disabled = false;
+      saveEl.textContent = 'Crear duplicados';
+    }
+  });
 };
 
 /**
@@ -1805,14 +1989,21 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
           <select id="plan-cat" class="form-control form-control--small" style="flex:1;min-width:150px">
             <option value="">Todas las categorías</option>
           </select>
-          <select id="plan-estado" class="form-control form-control--small" style="flex:1;min-width:170px">
-            <option value="">Todos los estados</option>
+          <select id="plan-disponibilidad" class="form-control form-control--small" style="flex:1;min-width:150px" title="Disponibilidad informada del proveedor">
+            <option value="available" selected>Disponible</option>
+            <option value="">Toda disponibilidad</option>
+            <option value="unavailable">Agotado</option>
+            <option value="unknown">Por confirmar</option>
+          </select>
+          <select id="plan-catalogo" class="form-control form-control--small" style="flex:1;min-width:150px" title="Visibilidad en el catálogo público">
+            <option value="">Cualquier visibilidad</option>
             <option value="visible">Visible en catálogo</option>
-            <option value="hidden">No visible en catálogo</option>
-            <option value="active">Activo</option>
-            <option value="inactive">Inactivo</option>
-            <option value="stock">Con existencias</option>
-            <option value="no-stock">Sin existencias</option>
+            <option value="hidden">Oculto del catálogo</option>
+          </select>
+          <select id="plan-estado" class="form-control form-control--small" style="flex:1;min-width:140px" title="Estado operativo del producto">
+            <option value="active" selected>Activos</option>
+            <option value="">Todos los estados</option>
+            <option value="inactive">Archivados</option>
           </select>
         </div>
         <div id="plan-products" style="max-height:190px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px"></div>
@@ -1853,6 +2044,7 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
         <div class="image-input-row">
           <input type="text" id="plan-url" class="form-control" placeholder="https://..." />
           <button type="button" class="btn btn--secondary btn--sm" id="plan-addurl">Agregar URL</button>
+          <button type="button" class="btn btn--secondary btn--sm" id="plan-link-advertising">Vincular imágenes publicitarias</button>
           <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span id="plan-file-label">Subir</span>
@@ -1923,6 +2115,8 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
   // ── filtros de producto ──
   const selProv = document.getElementById('plan-prov');
   const selCat = document.getElementById('plan-cat');
+  const selDisponibilidad = document.getElementById('plan-disponibilidad');
+  const selCatalogo = document.getElementById('plan-catalogo');
   const selEstado = document.getElementById('plan-estado');
   const searchGroupsInput = document.getElementById('plan-grupo-buscar');
   const groupSearchInput = document.getElementById('plan-grupo-criterio');
@@ -1946,28 +2140,30 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
     cajaVersiones.hidden = true;
   }
 
-  function coincideEstado(product) {
+  function coincideFiltrosProducto(product) {
     const active = String(product.status || '').toLowerCase() === 'active';
     const visible = Number(product.catalog_visible) === 1;
-    const stock = Number(product.stock) || 0;
-    switch (selEstado.value) {
-      case 'visible': return visible;
-      case 'hidden': return !visible;
-      case 'active': return active;
-      case 'inactive': return !active;
-      case 'stock': return stock > 0;
-      case 'no-stock': return stock <= 0;
-      default: return true;
-    }
+    const availability = product.availability_status || 'unknown';
+
+    if (selProv.value && product.provider_id !== selProv.value) return false;
+    if (selCat.value && product.category !== selCat.value) return false;
+    if (selDisponibilidad.value && availability !== selDisponibilidad.value) return false;
+    if (selCatalogo.value === 'visible' && !visible) return false;
+    if (selCatalogo.value === 'hidden' && visible) return false;
+    if (selEstado.value === 'active' && !active) return false;
+    if (selEstado.value === 'inactive' && active) return false;
+    return true;
   }
 
   function filtrarProductos() {
-    return productos.filter(p => {
-      if (selProv.value && p.provider_id !== selProv.value) return false;
-      if (selCat.value && p.category !== selCat.value) return false;
-      return coincideEstado(p);
-    });
+    return productos.filter(coincideFiltrosProducto);
   }
+
+  selProv.addEventListener('change', pintarProductos);
+  selCat.addEventListener('change', pintarProductos);
+  selDisponibilidad.addEventListener('change', pintarProductos);
+  selCatalogo.addEventListener('change', pintarProductos);
+  selEstado.addEventListener('change', pintarProductos);
 
   function pintarSeleccionados() {
     const seleccionados = [...selectedProductIds].map(id => ({ id, product: productos.find(p => p.id === id) }));
@@ -2002,9 +2198,6 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
     pintarSeleccionados();
   }
 
-  selProv.addEventListener('change', pintarProductos);
-  selCat.addEventListener('change', pintarProductos);
-  selEstado.addEventListener('change', pintarProductos);
   searchGroupsInput.addEventListener('input', () => {
     const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
     const query = normalize(searchGroupsInput.value.trim());
@@ -2046,13 +2239,36 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
 
   function pintarThumbs() {
     thumbs.innerHTML = imgs.map((u, i) =>
-      `<div class="img-thumb" draggable="true" data-url="${escAttr(u)}" data-idx="${i}"><img src="${escAttr(u)}" alt="" /><button type="button" class="img-thumb-remove" data-url="${escAttr(u)}">&times;</button></div>`
+      `<div class="img-thumb" draggable="true" data-url="${escAttr(u)}" data-idx="${i}">
+        <img src="${escAttr(u)}" alt="Ampliar imagen ${i + 1}" role="button" tabindex="0" title="Clic para ampliar" />
+        <button type="button" class="img-thumb-remove" data-url="${escAttr(u)}" aria-label="Quitar imagen ${i + 1}">&times;</button>
+      </div>`
     ).join('');
-    thumbs.querySelectorAll('.img-thumb-remove').forEach(b => b.addEventListener('click', () => {
-      const i = imgs.indexOf(b.dataset.url);
-      if (i !== -1) imgs.splice(i, 1);
-      pintarThumbs();
-    }));
+    thumbs.querySelectorAll('.img-thumb-remove').forEach(button => {
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        const i = imgs.indexOf(button.dataset.url);
+        if (i !== -1) imgs.splice(i, 1);
+        pintarThumbs();
+      });
+    });
+    thumbs.querySelectorAll('.img-thumb img').forEach(image => {
+      const open = () => {
+        const tile = image.closest('.img-thumb');
+        const idx = Number(tile?.dataset.idx) || 0;
+        if (typeof window._openLightbox === 'function') {
+          window._openLightbox(imgs, idx);
+        } else {
+          showToast('La vista ampliada no está disponible. Recargá la sección e intentá nuevamente.', 'error');
+        }
+      };
+      image.addEventListener('click', open);
+      image.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        open();
+      });
+    });
   }
 
   let dragIndex = null;
@@ -2109,6 +2325,36 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
     if (!u) return;
     if (imgs.length >= MAX_IMAGES) return showToast(`Máximo ${MAX_IMAGES} imágenes`, 'warning');
     imgs.push(u); urlIn.value = ''; pintarThumbs();
+  });
+  document.getElementById('plan-link-advertising').addEventListener('click', () => {
+    const selected = [...selectedProductIds]
+      .map(id => productos.find(product => product.id === id))
+      .filter(Boolean);
+    if (!selected.length) return showToast('Seleccioná al menos un producto para vincular su imagen publicitaria', 'warning');
+
+    let linked = 0;
+    let fallback = 0;
+    for (const product of selected) {
+      const advertisingImage = product.advertising_image || '';
+      const fallbackImage = Array.isArray(product.images) ? product.images[0] : '';
+      const url = advertisingImage || fallbackImage || '';
+      if (!url || imgs.includes(url) || imgs.length >= MAX_IMAGES) continue;
+      imgs.push(url);
+      if (advertisingImage) linked++;
+      else fallback++;
+    }
+
+    if (!linked && !fallback) {
+      if (imgs.length >= MAX_IMAGES) showToast(`Máximo ${MAX_IMAGES} imágenes`, 'warning');
+      else showToast('Los productos seleccionados no tienen una imagen disponible para vincular', 'warning');
+      return;
+    }
+
+    pintarThumbs();
+    const detail = [];
+    if (linked) detail.push(`${linked} imagen(es) publicitaria(s)`);
+    if (fallback) detail.push(`${fallback} primera(s) imagen(es) como alternativa`);
+    showToast(`Vinculadas ${detail.join(' y ')}`, 'success');
   });
   urlIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('plan-addurl').click(); } });
 

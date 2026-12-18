@@ -98,6 +98,7 @@ export async function initDB() {
   seedIfEmpty();
   migrateImages();
   migrateProductReferenceImage();
+  migrateProductAdvertisingImage();
   migratePublishText();
   migrateProviderInfo();
   migrateCatalogVisible();
@@ -241,6 +242,7 @@ function createSchema() {
       provider_id TEXT,
       image_url TEXT,
       reference_image TEXT DEFAULT '',
+      advertising_image TEXT DEFAULT '',
       publish_text TEXT DEFAULT '',
       stock INTEGER DEFAULT 0,
       status TEXT DEFAULT 'active',
@@ -403,6 +405,12 @@ function migrateImages() {
 function migrateProductReferenceImage() {
   try {
     db.exec("ALTER TABLE products ADD COLUMN reference_image TEXT DEFAULT ''");
+  } catch (_) {}
+}
+
+function migrateProductAdvertisingImage() {
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN advertising_image TEXT DEFAULT ''");
   } catch (_) {}
 }
 

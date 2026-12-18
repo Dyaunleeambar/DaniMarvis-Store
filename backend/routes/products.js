@@ -166,7 +166,7 @@ router.post('/catalog-selection', (req, res) => {
 
 router.post('/', (req, res) => {
   const db = getDB();
-  const { name, description, category, price, commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, publish_text, stock, status, catalog_visible, availability_status } = req.body;
+  const { name, description, category, price, commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, advertising_image, publish_text, stock, status, catalog_visible, availability_status } = req.body;
 
   if (!name || price === undefined) {
     return res.status(400).json({ error: 'Nombre y precio son obligatorios' });
@@ -183,17 +183,18 @@ router.post('/', (req, res) => {
     warranty: warranty || '',
     provider_id: provider_id || null, images: imagesJson(images), image_url: image_url || '',
     reference_image: reference_image || '',
+    advertising_image: advertising_image || '',
     publish_text: publish_text || '', stock: stock || 0, status: status || 'active',
     catalog_visible: catalogVisibility(catalog_visible),
     availability_status: availability_status || 'unknown',
   };
 
   db.prepare(`INSERT INTO products (id, name, description, category, price,
-    commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, publish_text, stock, status, catalog_visible, availability_status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, advertising_image, publish_text, stock, status, catalog_visible, availability_status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     product.id, product.name, product.description, product.category,
     product.price, product.commission_type, product.commission_value, product.commission_currency,
-    product.warranty, product.provider_id, product.images, product.image_url, product.reference_image,
+    product.warranty, product.provider_id, product.images, product.image_url, product.reference_image, product.advertising_image,
     product.publish_text, product.stock, product.status, product.catalog_visible, product.availability_status
   );
 
@@ -202,10 +203,10 @@ router.post('/', (req, res) => {
 
 router.put('/:id', (req, res) => {
   const db = getDB();
-  const existing = db.prepare('SELECT id, reference_image, catalog_visible, availability_status FROM products WHERE id = ?').get(req.params.id);
+  const existing = db.prepare('SELECT id, reference_image, advertising_image, catalog_visible, availability_status FROM products WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Producto no encontrado' });
 
-  const { name, description, category, price, commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, publish_text, stock, status, catalog_visible, availability_status } = req.body;
+  const { name, description, category, price, commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, advertising_image, publish_text, stock, status, catalog_visible, availability_status } = req.body;
 
   if (!name || price === undefined || price === '') {
     return res.status(400).json({ error: 'Nombre y precio son obligatorios' });
@@ -217,7 +218,7 @@ router.put('/:id', (req, res) => {
   db.prepare(`UPDATE products SET
     name = ?, description = ?, category = ?, price = ?,
     commission_type = ?, commission_value = ?, commission_currency = ?, warranty = ?,
-    provider_id = ?, images = ?, image_url = ?, reference_image = ?, publish_text = ?, stock = ?, status = ?,
+    provider_id = ?, images = ?, image_url = ?, reference_image = ?, advertising_image = ?, publish_text = ?, stock = ?, status = ?,
     catalog_visible = ?, availability_status = ?, updated_at = datetime('now')
     WHERE id = ?`).run(
     name,
@@ -232,6 +233,7 @@ router.put('/:id', (req, res) => {
     imagesJson(images),
     image_url || '',
     reference_image !== undefined ? String(reference_image || '') : existing.reference_image || '',
+    advertising_image !== undefined ? String(advertising_image || '') : existing.advertising_image || '',
     publish_text || '',
     parseInt(stock, 10) || 0,
     status || 'active',

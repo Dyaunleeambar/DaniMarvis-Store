@@ -148,6 +148,8 @@ export const api = {
   updatePublication: (id, data) => request('PUT', `/publications/${id}`, data),
   deletePublication: (id) => request('DELETE', `/publications/${id}`),
   duplicatePublication: (id) => request('POST', `/publications/${id}/duplicate`),
+  duplicatePublicationSchedules: (id, schedules, rotateGroups) =>
+    request('POST', `/publications/${id}/duplicate-schedules`, { schedules, rotate_groups: rotateGroups }),
   planificarPublication: (id, fecha, grupoId = '') =>
     request('POST', `/publications/${id}/planificar`, grupoId ? { fecha, grupo_id: grupoId } : { fecha }),
   getUsoDia: (fecha, exclude = '') => request('GET', `/agenda/uso-dia?fecha=${encodeURIComponent(fecha)}&exclude=${encodeURIComponent(exclude)}`),

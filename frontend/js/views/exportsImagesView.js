@@ -1,10 +1,15 @@
 import { api } from '../db/api.js';
 import { showToast } from '../core/app.js';
 import { generateProductImage, canvasToBlob, downloadCanvas, slugify, TEMPLATES, ACCENT_COLORS } from '../utils/imageGenerator.js';
+import { buildAdvertisingPrompt } from '../utils/advertisingPrompt.js';
 import { debounce } from '../utils/utils.js';
 
 function escHtml(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escAttr(str) {
+  return escHtml(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 const STORAGE_KEY = 'danimarvis_images_config';
@@ -111,13 +116,18 @@ function renderForm(container, products, providers, onDone) {
     if (!list) return;
     const filtered = getFiltered();
     list.innerHTML = filtered.map(p => `
-      <label style="display:flex;align-items:center;gap:10px;padding:8px;border-radius:6px;cursor:pointer;font-size:.85rem;${selectedIds.has(p.id) ? 'background:var(--bg)' : ''}">
-        <input type="checkbox" class="img-product-cb" value="${p.id}" ${selectedIds.has(p.id) ? 'checked' : ''} />
-        <span style="flex:1">${escHtml(p.name)}</span>
-        <span style="color:var(--text-muted);font-size:.78rem">${escHtml(p.provider_name || '—')}</span>
-        <span style="color:var(--text-muted);font-size:.78rem">${escHtml(p.category || '—')}</span>
-        <span style="font-weight:600;font-size:.82rem">${formatPrice(p.price)}</span>
-      </label>
+      <div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:6px;${selectedIds.has(p.id) ? 'background:var(--bg)' : ''}">
+        <label style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;cursor:pointer;font-size:.85rem">
+          <input type="checkbox" class="img-product-cb" value="${escHtml(p.id)}" ${selectedIds.has(p.id) ? 'checked' : ''} />
+          <span style="flex:1;min-width:0">${escHtml(p.name)}</span>
+          <span style="color:var(--text-muted);font-size:.78rem">${escHtml(p.provider_name || '—')}</span>
+          <span style="color:var(--text-muted);font-size:.78rem">${escHtml(p.category || '—')}</span>
+          <span style="font-weight:600;font-size:.82rem">${formatPrice(p.price)}</span>
+        </label>
+        <button type="button" class="btn btn--sm btn--ghost img-prompt-copy" data-id="${escAttr(p.id)}"
+          title="Copiar prompt publicitario" aria-label="Copiar prompt publicitario para ${escAttr(p.name)}"
+          style="padding:3px 7px;font-size:.85rem;flex:none">📋</button>
+      </div>
     `).join('');
     if (filtered.length === 0) {
       list.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-muted)">Sin resultados</div>';
@@ -235,6 +245,9 @@ function renderForm(container, products, providers, onDone) {
                 Seleccionar todos (${products.length} productos)
               </label>
             </div>
+            <small style="display:block;color:var(--text-muted);font-size:.72rem;margin:-4px 0 8px">
+              Pulsa 📋 al final de un producto para copiar su prompt. En tu generador externo, adjunta la imagen del producto y el logo oficial.
+            </small>
             <div id="img-product-list" style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
           </div>
 
@@ -399,6 +412,27 @@ function renderForm(container, products, providers, onDone) {
     e.target.closest('label').style.background = e.target.checked ? 'var(--bg)' : '';
     renderPreviewProductSelect();
     refreshPreview();
+  });
+
+  document.getElementById('img-product-list').addEventListener('click', async (event) => {
+    const button = event.target instanceof Element ? event.target.closest('.img-prompt-copy') : null;
+    if (!button) return;
+
+    const product = products.find(item => item.id === button.dataset.id);
+    if (!product) {
+      showToast('No se encontró el producto para generar el prompt', 'error');
+      return;
+    }
+
+    try {
+      const prompt = buildAdvertisingPrompt(product, {
+        whatsappPhones: config.whatsappPhones,
+      });
+      await copyText(prompt);
+      showToast('Prompt publicitario copiado al portapapeles', 'success');
+    } catch (err) {
+      showToast(`No se pudo copiar el prompt: ${err.message}`, 'error');
+    }
   });
 
   document.getElementById('img-preview-product').addEventListener('change', (e) => {
@@ -596,6 +630,26 @@ function renderForm(container, products, providers, onDone) {
 
 function formatPrice(price) {
   return '$' + Number(price || 0).toLocaleString('es-CO');
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  try {
+    textarea.select();
+    if (!document.execCommand('copy')) throw new Error('El navegador no permitió copiar al portapapeles');
+  } finally {
+    textarea.remove();
+  }
 }
 
 function renderImportResults(el, data) {
