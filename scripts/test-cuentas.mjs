@@ -41,7 +41,7 @@ const {
   getAccountConfig, getCuentasConfig, setCuentaActiva, getCuentaActivaId,
   getPublicationAccountId, ACCOUNT_DEFAULTS, normalizarFbProfile,
 } = await import('../backend/lib/accountConfig.js');
-const { pickForRun } = await import('../backend/lib/groupPublisher/cola.js');
+const { getNextPublishAccountId, pickForRun, updateQueue } = await import('../backend/lib/groupPublisher/cola.js');
 
 /** Guarda `cuentas` pasando por el merge real, igual que hace PUT /api/settings. */
 function guardarCuentas(cuentas) {
@@ -61,6 +61,9 @@ console.log('\n0. migración de asignación de cuenta por publicación');
 {
   const columns = getDB().prepare('PRAGMA table_info(publications)').all().map(row => row.name);
   ok('publications tiene account_id', columns.includes('account_id'), columns.join(', '));
+  const queueColumns = getDB().prepare('PRAGMA table_info(publication_queue)').all().map(row => row.name);
+  ok('publication_queue tiene account_id para registrar la cuenta real',
+    queueColumns.includes('account_id'), queueColumns.join(', '));
 }
 
 console.log('\n1. sin nada guardado: prevalece el entorno y los defaults');
@@ -140,6 +143,50 @@ console.log('\n3b. la cuenta asignada a cada publicación prevalece en su modo')
   guardarCuentas({ modo: 'alternado', cuenta_default: 'B' });
   ok('el modo alternado sigue resolviéndose por corrida',
     getPublicationAccountId('B') === null);
+  ok('la previsualización del alternador empieza por A',
+    getNextPublishAccountId(null, getCuentasConfig()) === 'A');
+
+  guardarCuentas({ modo: 'por_publicacion', cuenta_default: 'B' });
+  ok('el destino programado A usa la cuenta A para deduplicar',
+    getNextPublishAccountId('A', getCuentasConfig()) === 'A');
+  ok('el destino programado B usa la cuenta B para deduplicar',
+    getNextPublishAccountId('B', getCuentasConfig()) === 'B');
+  ok('un destino antiguo usa la cuenta predeterminada al deduplicar',
+    getNextPublishAccountId(null, getCuentasConfig()) === 'B');
+  guardarCuentas({ modo: 'B' });
+  ok('la cuenta fija B prevalece en la deduplicación',
+    getNextPublishAccountId('A', getCuentasConfig()) === 'B');
+}
+
+console.log('\n3c. la cola registra la cuenta que publicó o pudo publicar');
+{
+  const db = getDB();
+  db.prepare("INSERT INTO publication_queue (id, group_name, status) VALUES ('queue-cuenta-publicada', 'Grupo A', 'pending')").run();
+  updateQueue(
+    { id: 'queue-cuenta-publicada', notes: '' },
+    { ok: true, warnings: [], imagenes_pedidas: 0, adjuntos_confirmados: 0 },
+    'publish',
+    1,
+    'A',
+  );
+  const publicada = db.prepare('SELECT status, account_id FROM publication_queue WHERE id = ?')
+    .get('queue-cuenta-publicada');
+  ok('el éxito conserva la cuenta real A en el historial',
+    publicada.status === 'published' && publicada.account_id === 'A', JSON.stringify(publicada));
+
+  db.prepare("INSERT INTO publication_queue (id, group_name, status) VALUES ('queue-cuenta-revisar', 'Grupo B', 'pending')").run();
+  updateQueue(
+    { id: 'queue-cuenta-revisar', notes: '' },
+    { ok: false, status: 'revisar', message: 'No se pudo confirmar el envío' },
+    'publish',
+    1,
+    'B',
+  );
+  const revisar = db.prepare('SELECT status, account_id, notes FROM publication_queue WHERE id = ?')
+    .get('queue-cuenta-revisar');
+  ok('un resultado revisar guarda B para evitar duplicados ambiguos',
+    revisar.status === 'error' && revisar.account_id === 'B' && revisar.notes.includes('auto:revisar'),
+    JSON.stringify(revisar));
 }
 
 console.log('\n4. la cuenta activa que publica cambia en caliente');

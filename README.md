@@ -1155,7 +1155,7 @@ Estos son los de `DEFAULT_AGENDA` en `backend/lib/groupPublisher.js`, y son **ot
 | `gap_max_min` | `5` | Máximo del rango (solo en modo `rango`); nunca menor que `min_gap_min`. Se edita en Ajustes > Tiempos |
 | `max_per_hour` | `12` | Tope duro por hora |
 | `grupos_por_post` | `9` | Cuántos grupos se tildan por publicación (el "lote") |
-| `dedupe_hours` | `6` | Ventana anti-duplicados; Ajustes permite ingresarla en horas o minutos (`0` = desactivada) |
+| `dedupe_hours` | `6` | Ventana anti-duplicados por cuenta y grupo; Ajustes acepta horas o minutos (`0` = desactivada). El historial anterior sin cuenta se considera común a A y B hasta que expire la ventana. |
 | `breaker_failures` | `3` | Fallos **consecutivos** que pausan el disparador |
 | `breaker_cooldown_min` | `60` | Cuánto dura esa pausa |
 
@@ -1301,7 +1301,7 @@ El resultado de cada corrida incluye un flag que dice por qué falló:
 | `gap_modo` | `fijo` | `fijo` = siempre `min_gap_min`; `rango` = valor aleatorio entre min y max |
 | `max_per_hour` | `12` | Tope duro por hora |
 | `grupos_por_post` | `9` | Cuántos grupos se tildan por publicación (el "lote") |
-| `dedupe_hours` | `6` | Ventana para no repetir texto; se puede configurar en horas o minutos desde Ajustes |
+| `dedupe_hours` | `6` | Ventana para no repetir texto por cuenta y grupo; se puede configurar en horas o minutos. El historial anterior sin cuenta se considera común a A y B hasta que expire la ventana. |
 | `breaker_failures` | `3` | Fallos consecutivos que pausan el disparador |
 | `breaker_cooldown_min` | `60` | Cuánto dura esa pausa |
 

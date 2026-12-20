@@ -346,6 +346,7 @@ function createSchema() {
       publication_id TEXT,
       group_name TEXT NOT NULL,
       group_url TEXT DEFAULT '',
+      account_id TEXT,
       status TEXT DEFAULT 'pending',
       scheduled_at TEXT,
       published_at TEXT,
@@ -523,6 +524,9 @@ function migrateExportsKind() {
 }
 
 function migratePubQueue() {
+  try {
+    db.exec('ALTER TABLE publication_queue ADD COLUMN account_id TEXT');
+  } catch (_) {}
   try {
     db.exec("ALTER TABLE publication_queue ADD COLUMN variant_text TEXT DEFAULT ''");
   } catch (_) {}

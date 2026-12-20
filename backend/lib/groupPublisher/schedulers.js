@@ -2,11 +2,12 @@
 // disparador por fecha (uno por evento, sin cap ni franja). Cada uno con su
 // timer y su estado. No comparten nada entre sí.
 import { getDB } from '../../db/database.js';
+import { getCuentasConfig } from '../accountConfig.js';
 import { debugChromeReachable } from '../chromeLauncher.js';
 import { toIsoUtc } from './util.js';
 import { getAgendaConfig, getAutopublishConfig, getMasterConfig } from './config.js';
 import { cuantosPorTick, decisionActual, describirGap, leerBreaker, marcarDuplicados } from './limites.js';
-import { getCurrentRun, getLastResult, isRunning, pickForRun, resolveGroupUrl, startGroupPublish, retryLotesFallidosDelDia } from './cola.js';
+import { getCurrentRun, getLastResult, getNextPublishAccountId, isRunning, pickForRun, resolveGroupUrl, startGroupPublish, retryLotesFallidosDelDia } from './cola.js';
 
 // ----------------------------------------------------------- worker auto ---
 // El worker que faltaba. La etiqueta de Ajustes promete "cada 5 minutos" pero
@@ -416,7 +417,12 @@ export function runAgendaTick() {
   // y por eso escribe: aparta lo que ya salió y recién después se ve si toca
   // publicar. Si fuera al revés, un tick frenado por el gap dejaría pasar
   // duplicados para el siguiente, y en 15 minutos se acumulaban 4.
-  const dup = marcarDuplicados(publicables, cfg);
+  const accountSettings = getCuentasConfig();
+  const candidatosConCuenta = publicables.map(c => ({
+    ...c,
+    dedupe_account_id: getNextPublishAccountId(c.account_id, accountSettings),
+  }));
+  const dup = marcarDuplicados(candidatosConCuenta, cfg);
   if (dup.omitidos) {
     console.log(`[agenda] ${dup.omitidos} destino(s) repetidos apartados (mismo texto en el mismo grupo hace menos de ${etiquetaVentanaDuplicados(cfg.dedupe_hours)})`);
   }

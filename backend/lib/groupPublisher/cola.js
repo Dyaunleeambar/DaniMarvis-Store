@@ -184,9 +184,12 @@ function writeMessageFile(item) {
   return file;
 }
 
-function updateQueue(item, result, mode, intentosConsumidos = 1) {
+export function updateQueue(item, result, mode, intentosConsumidos = 1, accountId = null) {
   const db = getDB();
   const now = toIsoUtc(new Date());
+  const cuenta = ['A', 'B'].includes(String(accountId || '').toUpperCase())
+    ? String(accountId).toUpperCase()
+    : null;
   const base = (item.notes || '').trim();
   // grupo con moderation: el post sale pero espera al administrador
   const pending = result.requiere_aprobacion ? 1 : 0;
@@ -253,8 +256,8 @@ function updateQueue(item, result, mode, intentosConsumidos = 1) {
     if (fueCancelado) {
       notes = `${notes} | OJO: se canceló desde el calendario mientras se publicaba y el post igual salió`.slice(0, 500);
     }
-    db.prepare("UPDATE publication_queue SET status = 'published', notes = ?, published_at = ?, pending_approval = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(notes, now, pending, item.id);
+    db.prepare("UPDATE publication_queue SET status = 'published', account_id = ?, notes = ?, published_at = ?, pending_approval = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(cuenta, notes, now, pending, item.id);
   } else if (result.ok && mode === 'prepare') {
     db.prepare("UPDATE publication_queue SET status = 'prepared', notes = ?, pending_approval = ?, updated_at = datetime('now') WHERE id = ?")
       .run(notes, pending, item.id);
@@ -291,12 +294,12 @@ function updateQueue(item, result, mode, intentosConsumidos = 1) {
       const cuando = new Date(Date.now() + cfg.retry_delay_min * 60000);
       const reintentosNuevos = reintentosUsados + 1;
       const nota = `${notes} | auto-reintento ${reintentosNuevos}/${cfg.retry_max} programado en ${cfg.retry_delay_min} min`.slice(0, 500);
-      const n = db.prepare("UPDATE publication_queue SET status = 'pending', notes = ?, scheduled_at = ?, published_at = NULL, attempts = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending'")
-        .run(nota, toIsoUtc(cuando), intentosNuevos, item.id);
+      const n = db.prepare("UPDATE publication_queue SET status = 'pending', account_id = ?, notes = ?, scheduled_at = ?, published_at = NULL, attempts = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending'")
+        .run(cuenta, nota, toIsoUtc(cuando), intentosNuevos, item.id);
       if (n) return { aplicado: true, estadoPrevio, autoReintento: true, reintentos: reintentosNuevos };
     }
-    db.prepare("UPDATE publication_queue SET status = 'error', notes = ?, published_at = NULL, updated_at = datetime('now') WHERE id = ? AND status = 'pending'")
-      .run(notes, item.id);
+    db.prepare("UPDATE publication_queue SET status = 'error', account_id = ?, notes = ?, published_at = NULL, updated_at = datetime('now') WHERE id = ? AND status = 'pending'")
+      .run(cuenta, notes, item.id);
     if (fueCancelado) return { aplicado: false, estadoPrevio };
   }
   return { aplicado: true, estadoPrevio };
@@ -323,9 +326,13 @@ async function deleteTempFiles(files) {
  * corrida por corrida, no por cada item.
  */
 let ultimaCuenta = null;
-function elegirCuenta() {
-  const modo = String(getCuentasConfig().modo || 'alternado').toUpperCase();
-  if (modo === 'A' || modo === 'B') return modo;
+export function getNextPublishAccountId(publicationAccountId = null, accountSettings = getCuentasConfig()) {
+  const modo = String(accountSettings?.modo || 'alternado').toLowerCase();
+  if (modo === 'por_publicacion') {
+    return getPublicationAccountId(publicationAccountId, accountSettings) || 'A';
+  }
+  const fija = modo.toUpperCase();
+  if (fija === 'A' || fija === 'B') return fija;
   return ultimaCuenta === 'A' ? 'B' : 'A';
 }
 
@@ -346,16 +353,13 @@ async function runGroupPublish({
   const effectiveMode = mode || cfg.mode;
   const startedAt = toIsoUtc(new Date()).slice(0, 19);
   const accountSettings = getCuentasConfig();
-  const perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
   const accountSeed = (ids && ids.length)
     ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id) && resolveGroupUrl(c))
     : dueCandidates().filter(c => resolveGroupUrl(c));
   const override = String(accountOverride || '').toUpperCase();
   const cuenta = ['A', 'B'].includes(override)
     ? override
-    : perPublication
-      ? getPublicationAccountId(accountSeed[0]?.account_id, accountSettings) || 'A'
-      : elegirCuenta();
+    : getNextPublishAccountId(accountSeed[0]?.account_id, accountSettings);
   // Cuenta que va a publicar esta corrida: fija el suyo ANTES de cualquier uso
   // para que spawnPoster, chromeLauncher y /api/status hablen todos de la misma.
   ultimaCuenta = cuenta;
@@ -507,7 +511,7 @@ async function runGroupPublish({
         );
       }
 
-      const escritura = updateQueue(item, resultadoFinal, effectiveMode, intentosConsumidos);
+      const escritura = updateQueue(item, resultadoFinal, effectiveMode, intentosConsumidos, cuenta);
 
       // Corte automático: cuenta fallos de cualquier origen. Al llegar al tope
       // el disparador queda pausado un rato en vez de seguir sacando destinos.

@@ -191,7 +191,7 @@ console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
     );
     CREATE TABLE publication_queue (
       id TEXT PRIMARY KEY, publication_id TEXT, group_name TEXT NOT NULL,
-      group_url TEXT DEFAULT '', status TEXT DEFAULT 'pending', scheduled_at TEXT,
+      group_url TEXT DEFAULT '', account_id TEXT, status TEXT DEFAULT 'pending', scheduled_at TEXT,
       published_at TEXT, variant_index INTEGER DEFAULT 0, variant_text TEXT DEFAULT '',
       notes TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now')), images TEXT DEFAULT '[]',
@@ -273,6 +273,36 @@ console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
   const r2 = marcarDuplicadosEn(db, [{ id: 'dup2', group_name: 'Grupo B', variant_text: 'SE VENDE CASA' }], CFG, ahora);
   ok('un destino ya resuelto no se pisa', r2.omitidos === 0
     && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('dup2').status === 'error');
+
+  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p-account', 'MISMO PRODUCTO')").run();
+  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, account_id, status, published_at)
+              VALUES ('publicado-a', 'p-account', 'Grupo Cuentas', 'A', 'published', ?)`)
+    .run(iso(ahora - 2 * MIN));
+  const candidatosPorCuenta = [
+    { id: 'repetido-a', group_name: 'Grupo Cuentas', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'A' },
+    { id: 'permitido-b', group_name: 'Grupo Cuentas', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'B' },
+  ];
+  for (const c of candidatosPorCuenta) {
+    db.prepare(`INSERT INTO publication_queue (id, group_name, variant_text, status)
+                VALUES (?, ?, ?, 'pending')`).run(c.id, c.group_name, c.variant_text);
+  }
+  const porCuenta = marcarDuplicadosEn(db, candidatosPorCuenta, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
+  ok('una publicación de A bloquea el mismo texto en A, no en B',
+    porCuenta.omitidos === 1
+      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('repetido-a').status === 'cancelled'
+      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('permitido-b').status === 'pending',
+    JSON.stringify(porCuenta));
+
+  db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, published_at) VALUES ('historial-sin-cuenta', 'p-account', 'Grupo legado', 'published', ?)")
+    .run(iso(ahora - 2 * MIN));
+  db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES ('candidato-legado', 'Grupo legado', 'MISMO PRODUCTO', 'pending')").run();
+  const legado = marcarDuplicadosEn(db, [
+    { id: 'candidato-legado', group_name: 'Grupo legado', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'B' },
+  ], { ...CFG, dedupe_hours: 5 / 60 }, ahora);
+  ok('el historial antiguo sin cuenta protege conservadoramente ambas cuentas',
+    legado.omitidos === 1
+      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('candidato-legado').status === 'cancelled',
+    JSON.stringify(legado));
 }
 
 console.log('\n4b. marcarDuplicadosEn: un "revisar" cuenta como posiblemente publicado');
@@ -288,7 +318,7 @@ console.log('\n4b. marcarDuplicadosEn: un "revisar" cuenta como posiblemente pub
     );
     CREATE TABLE publication_queue (
       id TEXT PRIMARY KEY, publication_id TEXT, group_name TEXT NOT NULL,
-      group_url TEXT DEFAULT '', status TEXT DEFAULT 'pending', scheduled_at TEXT,
+      group_url TEXT DEFAULT '', account_id TEXT, status TEXT DEFAULT 'pending', scheduled_at TEXT,
       published_at TEXT, variant_index INTEGER DEFAULT 0, variant_text TEXT DEFAULT '',
       notes TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now')), images TEXT DEFAULT '[]',

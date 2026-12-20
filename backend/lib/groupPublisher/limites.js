@@ -227,6 +227,28 @@ export function claveDuplicado(grupo, texto) {
   return `${norm(grupo)}\u0000${norm(texto).slice(0, 400)}`;
 }
 
+function cuentaValida(value) {
+  const cuenta = String(value || '').toUpperCase();
+  return cuenta === 'A' || cuenta === 'B' ? cuenta : null;
+}
+
+function guardarMasReciente(map, key, fila) {
+  const anterior = map.get(key);
+  if (!anterior || String(fila.published_at) > String(anterior.published_at)) {
+    map.set(key, fila);
+  }
+}
+
+function etiquetaVentanaDuplicados(horas) {
+  const minutos = Math.max(0, Math.round(horas * 60));
+  const partes = [];
+  const horasCompletas = Math.floor(minutos / 60);
+  const minutosRestantes = minutos % 60;
+  if (horasCompletas) partes.push(`${horasCompletas} h`);
+  if (minutosRestantes) partes.push(`${minutosRestantes} min`);
+  return partes.join(' ') || '0 min';
+}
+
 /**
  * Aparta los destinos que repiten un texto que ya salió en ese grupo hace poco.
  *
@@ -244,7 +266,8 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
   const desde = new Date(ahoraMs - horas * 3600000).toISOString();
   const desdeSql = desde.replace('T', ' ');
   const yaSalieron = db.prepare(`
-    SELECT pq.group_name, COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto, pq.published_at
+    SELECT pq.group_name, pq.account_id,
+           COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto, pq.published_at
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
     WHERE pq.status = 'published' AND pq.published_at IS NOT NULL
@@ -257,7 +280,8 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
   // es preferible un falso duplicado evitado que dos posts iguales en el grupo.
   // Se usa `updated_at` porque `published_at` es NULL en estas filas.
   const posibles = db.prepare(`
-    SELECT pq.group_name, COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto,
+    SELECT pq.group_name, pq.account_id,
+           COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto,
            pq.updated_at AS published_at
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
@@ -268,23 +292,32 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
   for (const r of posibles) yaSalieron.push(r);
 
   const vistos = new Map();
+  const vistosPorCuenta = new Map();
+  const vistosSinCuenta = new Map();
   for (const r of yaSalieron) {
     const k = claveDuplicado(r.group_name, r.texto);
-    const prev = vistos.get(k);
-    if (!prev || String(r.published_at) > String(prev.published_at)) vistos.set(k, r);
+    guardarMasReciente(vistos, k, r);
+    const cuenta = cuentaValida(r.account_id);
+    if (cuenta) guardarMasReciente(vistosPorCuenta, `${cuenta}\u0001${k}`, r);
+    else guardarMasReciente(vistosSinCuenta, k, r);
   }
 
   const omitidos = [];
   for (const c of candidatos) {
     const texto = c.variant_text || c.publish_text || '';
     if (!String(texto).trim()) continue;
-    const prev = vistos.get(claveDuplicado(c.group_name, texto));
+    const k = claveDuplicado(c.group_name, texto);
+    const cuenta = cuentaValida(c.dedupe_account_id ?? c.account_id);
+    const prev = cuenta
+      ? vistosPorCuenta.get(`${cuenta}\u0001${k}`) || vistosSinCuenta.get(k)
+      : vistos.get(k);
     if (!prev) continue;
     const cuando = fechaMs(prev.published_at);
     const haceMin = Number.isNaN(cuando) ? null : Math.round((ahoraMs - cuando) / 60000);
     const nota = `omitido por duplicado: este mismo texto ya se publicó en este grupo`
       + (haceMin !== null ? ` hace ${haceMin} min` : '')
-      + ` (límite ${horas} h). Si lo querés igual, reprogramalo desde el calendario.`;
+      + (cuenta ? ` en la cuenta ${cuenta}` : '')
+      + ` (límite ${etiquetaVentanaDuplicados(horas)}). Si lo querés igual, reprogramalo desde el calendario.`;
     try {
       // El `AND status = 'pending'` es lo que impide pisar un destino que el
       // usuario ya resolvió entre que se armó la lista y se escribió esto. Por
