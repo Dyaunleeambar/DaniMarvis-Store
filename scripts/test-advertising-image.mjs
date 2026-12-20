@@ -31,6 +31,10 @@ try {
   assert.match(plannerSource, /Vincular imágenes publicitarias/);
   assert.match(plannerSource, /const advertisingImage = product\.advertising_image \|\| ''/);
   assert.match(plannerSource, /const fallbackImage = Array\.isArray\(product\.images\)/);
+  assert.match(plannerSource, /Vincular imágenes de plantilla/);
+  assert.match(plannerSource, /generateProductImage\(product, imageOptions\)/);
+  assert.match(plannerSource, /api\.uploadImage\(file\)/);
+  assert.match(plannerSource, /templateLinkedProductIds\.add\(product\.id\)/);
 
   console.log('Imagen publicitaria: migración, persistencia y vinculación en Planificador OK');
 } finally {

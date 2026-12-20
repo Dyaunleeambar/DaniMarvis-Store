@@ -248,6 +248,26 @@ console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
   marcarDuplicadosEn(db, candidatos, { ...CFG, dedupe_hours: 0 }, ahora);
   ok('con dedupe_hours 0 no aparta nada', candidatos.map(c => estado(c.id)).join(',') === antes);
 
+  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p5', 'TEXTO CINCO MINUTOS')").run();
+  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p6', 'TEXTO FUERA DE CINCO MINUTOS')").run();
+  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
+              VALUES ('p5-enviado', 'p5', 'Grupo 5 min', 'published', ?)`).run(iso(ahora - 4 * MIN));
+  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
+              VALUES ('p6-enviado', 'p6', 'Grupo 6 min', 'published', ?)`).run(iso(ahora - 6 * MIN));
+  const candidatosMinutos = [
+    { id: 'dup5', group_name: 'Grupo 5 min', variant_text: 'TEXTO CINCO MINUTOS' },
+    { id: 'ok6', group_name: 'Grupo 6 min', variant_text: 'TEXTO FUERA DE CINCO MINUTOS' },
+  ];
+  for (const c of candidatosMinutos) {
+    db.prepare(`INSERT INTO publication_queue (id, group_name, variant_text, status)
+                VALUES (?, ?, ?, 'pending')`).run(c.id, c.group_name, c.variant_text);
+  }
+  const ventanaCincoMin = marcarDuplicadosEn(db, candidatosMinutos, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
+  ok('una ventana configurada en 5 minutos aparta el repetido de hace 4 min',
+    ventanaCincoMin.omitidos === 1 && ventanaCincoMin.ids[0] === 'dup5');
+  ok('un texto publicado hace 6 min queda fuera de la ventana',
+    db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('ok6').status === 'pending');
+
   // Un destino que ya no está en 'pending' no se toca (no se pisa una decisión).
   db.prepare("UPDATE publication_queue SET status = 'error' WHERE id = 'dup2'").run();
   const r2 = marcarDuplicadosEn(db, [{ id: 'dup2', group_name: 'Grupo B', variant_text: 'SE VENDE CASA' }], CFG, ahora);

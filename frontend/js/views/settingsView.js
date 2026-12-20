@@ -116,7 +116,8 @@ function cuentasCardHTML(CUENTAS) {
         <p style="margin:0 0 12px;font-size:.82rem;color:var(--text-secondary)">
           Cada corrida publica con <strong>una</strong> cuenta, y con ella se abre su Chrome, su
           perfil de Facebook y su proxy. El <strong>modo</strong> decide cuál: en <em>alternar</em>,
-          una corrida A, la siguiente B. Los cambios se aplican al volver a publicar, sin reiniciar.
+          una corrida A, la siguiente B; en <em>por publicación</em>, cada evento del Planificador
+          conserva la cuenta elegida. Los cambios se aplican al volver a publicar, sin reiniciar.
         </p>
         <form id="cuentas-form">
           <div class="form-group">
@@ -125,7 +126,16 @@ function cuentasCardHTML(CUENTAS) {
               <option value="alternado" ${CUENTAS.modo === 'alternado' ? 'selected' : ''}>Alternar entre A y B (una corrida A, la siguiente B)</option>
               <option value="A" ${CUENTAS.modo === 'A' ? 'selected' : ''}>Siempre la cuenta A</option>
               <option value="B" ${CUENTAS.modo === 'B' ? 'selected' : ''}>Siempre la cuenta B</option>
+              <option value="por_publicacion" ${CUENTAS.modo === 'por_publicacion' ? 'selected' : ''}>Elegir cuenta en cada publicación del Planificador</option>
             </select>
+          </div>
+          <div class="form-group" id="ct-default-account-field" style="${CUENTAS.modo === 'por_publicacion' ? '' : 'display:none'}">
+            <label>Cuenta predeterminada</label>
+            <select name="ct_cuenta_default" class="form-control">
+              <option value="A" ${CUENTAS.cuenta_default === 'A' ? 'selected' : ''}>Cuenta A</option>
+              <option value="B" ${CUENTAS.cuenta_default === 'B' ? 'selected' : ''}>Cuenta B</option>
+            </select>
+            <small style="color:var(--text-muted)">Se usa al crear publicaciones y como respaldo para eventos antiguos sin cuenta asignada.</small>
           </div>
           ${bloqueCuenta('A', CUENTAS.A)}
           ${bloqueCuenta('B', CUENTAS.B)}
@@ -366,6 +376,11 @@ function renderPage(container, settings, categories, status) {
     breaker_failures: 3, breaker_cooldown_min: 60,
     auto_retry: true, retry_max: 2, retry_delay_min: 15,
   };
+  const dedupeHours = Number(ag.dedupe_hours ?? AG.dedupe_hours);
+  const dedupeUnit = ag.dedupe_unit === 'minutes' ? 'minutes' : 'hours';
+  const dedupeValue = Number.isFinite(dedupeHours)
+    ? (dedupeUnit === 'minutes' ? Math.round(dedupeHours * 60) : dedupeHours)
+    : (dedupeUnit === 'minutes' ? AG.dedupe_hours * 60 : AG.dedupe_hours);
   const ms = pc.master || { on: true };
   const rk = pc.ranking || {};
 
@@ -376,8 +391,9 @@ function renderPage(container, settings, categories, status) {
   const savedCuentas = (pc.cuentas && typeof pc.cuentas === 'object') ? pc.cuentas : {};
   const efectivas = (status && Array.isArray(status.cuentas)) ? status.cuentas : [];
   const CUENTAS = {
-    modo: ['alternado', 'A', 'B'].includes(savedCuentas.modo) ? savedCuentas.modo
+    modo: ['alternado', 'A', 'B', 'por_publicacion'].includes(savedCuentas.modo) ? savedCuentas.modo
       : ['alternado', 'A', 'B'].includes(status?.modo) ? status.modo : 'alternado',
+    cuenta_default: savedCuentas.cuenta_default === 'B' ? 'B' : 'A',
     A: pintarCuenta('A', savedCuentas.A, efectivas),
     B: pintarCuenta('B', savedCuentas.B, efectivas),
   };
@@ -608,11 +624,17 @@ function renderPage(container, settings, categories, status) {
             </div>
             <div class="form-row">
               <div class="form-group">
-                <label>No repetir texto en el mismo grupo (h)</label>
-                <input type="number" name="ag_dedupe" class="form-control" min="0" max="168" value="${ag.dedupe_hours ?? AG.dedupe_hours}" />
+                <label>No repetir texto en el mismo grupo</label>
+                <div style="display:flex;gap:6px">
+                  <input type="number" id="ag-dedupe" name="ag_dedupe" class="form-control" min="0" max="${dedupeUnit === 'minutes' ? 10080 : 168}" step="${dedupeUnit === 'minutes' ? 1 : 'any'}" value="${dedupeValue}" />
+                  <select id="ag-dedupe-unit" name="ag_dedupe_unit" class="form-control" style="max-width:120px">
+                    <option value="minutes" ${dedupeUnit === 'minutes' ? 'selected' : ''}>minutos</option>
+                    <option value="hours" ${dedupeUnit === 'hours' ? 'selected' : ''}>horas</option>
+                  </select>
+                </div>
                 <small style="color:var(--text-muted);font-size:.72rem;display:block;margin-top:2px">
                   0 desactiva la guardia: el duplicado se cancela solo y queda esperando
-                  decisión tuya en el calendario.
+                  decisión tuya en el calendario. Podés elegir minutos u horas.
                 </small>
               </div>
               <div class="form-group">
@@ -821,6 +843,25 @@ function renderPage(container, settings, categories, status) {
     </div>
   `;
 
+  const dedupeInput = document.getElementById('ag-dedupe');
+  const dedupeUnitInput = document.getElementById('ag-dedupe-unit');
+  if (dedupeInput && dedupeUnitInput) {
+    const actualizarRangoDedupe = () => {
+      const esMinutos = dedupeUnitInput.value === 'minutes';
+      dedupeInput.max = esMinutos ? '10080' : '168';
+      dedupeInput.step = esMinutos ? '1' : 'any';
+    };
+    dedupeUnitInput.addEventListener('change', () => {
+      const nuevaUnidad = dedupeUnitInput.value === 'minutes' ? 'minutes' : 'hours';
+      const valor = Number(dedupeInput.value);
+      if (Number.isFinite(valor)) {
+        dedupeInput.value = String(nuevaUnidad === 'minutes' ? valor * 60 : valor / 60);
+      }
+      actualizarRangoDedupe();
+    });
+    actualizarRangoDedupe();
+  }
+
   document.getElementById('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
@@ -882,8 +923,17 @@ function renderPage(container, settings, categories, status) {
         // y el merge de `agenda` (campo por campo) los conserva.
         max_per_hour: limite(fd.get('ag_hour'), 12, 1, 60),
         // 0 tiene que poder DESACTIVAR el dedupe (lo dice el default del backend),
-        // por eso no puede caer en el `|| default`: de ahí el helper `limite`.
-        dedupe_hours: limite(fd.get('ag_dedupe'), 6, 0, 168),
+        // y los minutos se guardan como fracción de hora, que el backend ya
+        // interpreta al calcular la ventana.
+        dedupe_hours: (() => {
+          const unit = fd.get('ag_dedupe_unit') === 'minutes' ? 'minutes' : 'hours';
+          const raw = Number(fd.get('ag_dedupe'));
+          const max = unit === 'minutes' ? 10080 : 168;
+          const fallback = unit === 'minutes' ? AG.dedupe_hours * 60 : AG.dedupe_hours;
+          const value = Number.isFinite(raw) ? Math.max(0, Math.min(max, raw)) : fallback;
+          return unit === 'minutes' ? Math.round(value) / 60 : value;
+        })(),
+        dedupe_unit: fd.get('ag_dedupe_unit') === 'minutes' ? 'minutes' : 'hours',
         breaker_failures: limite(fd.get('ag_brk_n'), 3, 1, 20),
         breaker_cooldown_min: limite(fd.get('ag_brk_min'), 60, 5, 1440),
         // Reintento automático de fallos transitorios. `retry_max` con 0 lo
@@ -935,7 +985,8 @@ function renderPage(container, settings, categories, status) {
     };
     const A = leer('A');
     const B = leer('B');
-    const modo = ['alternado', 'A', 'B'].includes(fd.get('ct_modo')) ? fd.get('ct_modo') : 'alternado';
+    const modo = ['alternado', 'A', 'B', 'por_publicacion'].includes(fd.get('ct_modo')) ? fd.get('ct_modo') : 'alternado';
+    const cuenta_default = fd.get('ct_cuenta_default') === 'B' ? 'B' : 'A';
 
     // Dos Chrome no pueden arrancar con el mismo perfil (el segundo ve el lock
     // y le entrega la URL al que ya está abierto) ni en el mismo puerto.
@@ -951,7 +1002,7 @@ function renderPage(container, settings, categories, status) {
     try {
       const res = await api.updateSettings({
         exchange_rate: currentSettings?.exchange_rate || settings?.exchange_rate || 61000,
-        publish_config: { cuentas: { modo, A, B } },
+        publish_config: { cuentas: { modo, cuenta_default, A, B } },
       });
       currentSettings = res;
       showToast('Cuentas de Facebook guardadas', 'success');
@@ -959,6 +1010,11 @@ function renderPage(container, settings, categories, status) {
     } catch (err) {
       showToast(err.message, 'error');
     }
+  });
+
+  document.querySelector('#cuentas-form [name="ct_modo"]')?.addEventListener('change', (e) => {
+    const field = document.getElementById('ct-default-account-field');
+    if (field) field.style.display = e.target.value === 'por_publicacion' ? '' : 'none';
   });
 
   // Abrir el Chrome de una cuenta para loguearse a mano. La app NO escribe

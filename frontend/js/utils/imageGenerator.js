@@ -1,18 +1,20 @@
-const CANVAS_SIZE = 1080;
+import { extractProductData } from './advertisingPrompt.js';
+
+const CANVAS_WIDTH = 1080;
+const CANVAS_HEIGHT = 1440;
+const CONTENT_OFFSET_Y = Math.round((CANVAS_HEIGHT - CANVAS_WIDTH) * 0.4);
 const ROSE = '#c9847a';
 const DARK = '#221815';
 const WHITE = '#ffffff';
 const BG = '#faf8f6';
+const GESTORES_BG = '#f4f3f1';
+const GESTORES_LOGO_SRC = new URL('../../assets/logo-danimarvis-gestores.png', import.meta.url).href;
 const TEXT_MUTED = '#8a7e7a';
 const WHATSAPP_GREEN = '#25D366';
 const WHATSAPP_ICON_PATH = 'M380.9 97.1C339 55.1 283.2 32 223.9 32c-122.4 0-222 99.6-222 222 0 39.1 10.2 77.3 29.6 111L0 480l117.7-30.9c32.4 17.7 68.9 27 106.1 27h.1c122.3 0 224.1-99.6 224.1-222 0-59.3-25.2-115-67.1-157zm-157 341.6c-33.2 0-65.7-8.9-94-25.7l-6.7-4-69.8 18.3L72 359.2l-4.4-7c-18.5-29.4-28.2-63.3-28.2-98.2 0-101.7 82.8-184.5 184.6-184.5 49.3 0 95.6 19.2 130.4 54.1 34.8 34.9 56.2 81.2 56.1 130.5 0 101.8-84.9 184.6-186.6 184.6zm101.2-138.2c-5.5-2.8-32.8-16.2-37.9-18-5.1-1.9-8.8-2.8-12.5 2.8-3.7 5.6-14.3 18-17.6 21.8-3.2 3.7-6.5 4.2-12 1.4-32.6-16.3-54-29.1-75.5-66-5.7-9.8 5.7-9.1 16.3-30.3 1.8-3.7.9-6.9-.5-9.7-1.4-2.8-12.5-30.1-17.1-41.2-4.5-10.8-9.1-9.3-12.5-9.5-3.2-.2-6.9-.2-10.6-.2-3.7 0-9.7 1.4-14.8 6.9-5.1 5.6-19.4 19-19.4 46.3 0 27.3 19.9 53.7 22.6 57.4 2.8 3.7 39.1 59.7 94.8 83.8 35.2 15.2 49 16.5 66.6 13.9 10.7-1.6 32.8-13.4 37.4-26.4 4.6-13 4.6-24.1 3.2-26.4-1.3-2.5-5-3.9-10.5-6.6z';
 
 export const TEMPLATES = [
-  { id: 'clasica', name: 'Clásica', description: 'Degradado claro, logo, círculo y barra de información' },
-  { id: 'moderna', name: 'Moderna', description: 'Fondo oscuro con acento de color' },
-  { id: 'minimal', name: 'Minimal', description: 'Imagen grande y texto limpio' },
-  { id: 'oferta', name: 'Oferta', description: 'Insignia OFERTA con precio destacado' },
-  { id: 'postal', name: 'Postal DM', description: 'Estilo DaniMarvis Store con gradiente azul-naranja' },
+  { id: 'gestores', name: 'Gestores', description: 'Diseño oficial con producto, envío y garantía' },
 ];
 
 export const ACCENT_COLORS = [
@@ -25,7 +27,7 @@ export const ACCENT_COLORS = [
 ];
 
 export const DEFAULT_OPTIONS = {
-  template: 'clasica',
+  template: 'gestores',
   whatsappText: 'CONSÚLTANOS POR WHATSAPP',
   whatsappPhones: '+53 53760493 / +53 54115666',
   showLogo: true,
@@ -63,22 +65,19 @@ function drawHeart(ctx, cx, cy, size) {
 }
 
 const TEMPLATE_DRAWERS = {
-  clasica: { scheme: 'light', draw: drawClasica },
-  moderna: { scheme: 'dark', draw: drawModerna },
-  minimal: { scheme: 'light', draw: drawMinimal },
-  oferta: { scheme: 'light', draw: drawOferta },
-  postal: { scheme: 'dark', draw: drawPostal },
+  gestores: { draw: drawGestores },
 };
 
 export async function generateProductImage(product, options = {}) {
-  const opts = { ...DEFAULT_OPTIONS, ...options };
+  const opts = { ...DEFAULT_OPTIONS, ...options, template: 'gestores' };
+  const tpl = TEMPLATE_DRAWERS.gestores;
   const canvas = document.createElement('canvas');
-  canvas.width = CANVAS_SIZE;
-  canvas.height = CANVAS_SIZE;
+  canvas.width = CANVAS_WIDTH;
+  canvas.height = CANVAS_HEIGHT;
   const ctx = canvas.getContext('2d');
 
   let bgImg = null;
-  if (opts.backgroundImage) {
+  if (opts.backgroundImage && opts.template !== 'gestores') {
     if (opts.backgroundImage instanceof HTMLImageElement) {
       bgImg = opts.backgroundImage;
     } else if (typeof opts.backgroundImage === 'string') {
@@ -100,8 +99,7 @@ export async function generateProductImage(product, options = {}) {
     } catch { /* probar siguiente */ }
   }
 
-  const tpl = TEMPLATE_DRAWERS[opts.template] || TEMPLATE_DRAWERS.clasica;
-  prepareCanvas(ctx, bgImg, tpl.scheme);
+  if (opts.template !== 'gestores') prepareCanvas(ctx, bgImg, tpl.scheme);
   await tpl.draw(ctx, product, opts, bgImg, productImg);
 
   return canvas;
@@ -139,21 +137,21 @@ export function slugify(text) {
 
 function prepareCanvas(ctx, bgImg, scheme) {
   if (!bgImg) return;
-  drawCover(ctx, bgImg);
+  drawCover(ctx, bgImg, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   const dark = scheme === 'dark';
-  const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_SIZE);
+  const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
   grad.addColorStop(0, 'rgba(0,0,0,0)');
   grad.addColorStop(0.62, dark ? 'rgba(26,20,18,.4)' : 'rgba(250,248,246,.45)');
   grad.addColorStop(1, dark ? 'rgba(26,20,18,.88)' : 'rgba(250,248,246,.92)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 }
 
-function drawCover(ctx, img) {
-  const scale = Math.max(CANVAS_SIZE / img.width, CANVAS_SIZE / img.height);
+function drawCover(ctx, img, x, y, width, height) {
+  const scale = Math.max(width / img.width, height / img.height);
   const w = img.width * scale;
   const h = img.height * scale;
-  ctx.drawImage(img, (CANVAS_SIZE - w) / 2, (CANVAS_SIZE - h) / 2, w, h);
+  ctx.drawImage(img, x + (width - w) / 2, y + (height - h) / 2, w, h);
 }
 
 // ── Templates ──────────────────────────────────────────────────
@@ -162,22 +160,22 @@ function drawClasica(ctx, product, opts, bgImg, productImg) {
   const accent = opts.accentColor;
 
   if (!bgImg) {
-    const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_SIZE);
+    const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
     grad.addColorStop(0, WHITE);
     grad.addColorStop(1, BG);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   }
 
   ctx.strokeStyle = accent;
   ctx.lineWidth = 3;
-  ctx.strokeRect(20, 20, CANVAS_SIZE - 40, CANVAS_SIZE - 40);
+  ctx.strokeRect(20, 20, CANVAS_WIDTH - 40, CANVAS_HEIGHT - 40);
 
   if (opts.showLogo) drawLogo(ctx, 60, 50);
 
-  const imgAreaY = 160;
+  const imgAreaY = 160 + CONTENT_OFFSET_Y;
   const imgSize = 500;
-  const imgX = (CANVAS_SIZE - imgSize) / 2;
+  const imgX = (CANVAS_WIDTH - imgSize) / 2;
   drawProductImage(ctx, product, productImg, imgX, imgAreaY, imgSize, Math.min(imgSize / 2, 60));
 
   ctx.textAlign = 'center';
@@ -186,19 +184,19 @@ function drawClasica(ctx, product, opts, bgImg, productImg) {
   const nameLines = wrapText(ctx, product.name, 900);
   let y = imgAreaY + imgSize + 32;
   nameLines.forEach(line => {
-    ctx.fillText(line, CANVAS_SIZE / 2, y);
+    ctx.fillText(line, CANVAS_WIDTH / 2, y);
     y += 52;
   });
 
   y += 10;
   ctx.fillStyle = accent;
   ctx.font = 'bold 58px "Georgia", serif';
-  ctx.fillText(formatPrice(product.price), CANVAS_SIZE / 2, y);
+  ctx.fillText(formatPrice(product.price), CANVAS_WIDTH / 2, y);
 
   y += 66;
   const barW = 700;
   const barH = 52;
-  const barX = (CANVAS_SIZE - barW) / 2;
+  const barX = (CANVAS_WIDTH - barW) / 2;
   ctx.fillStyle = DARK;
   roundRect(ctx, barX, y, barW, barH, 26);
   ctx.fill();
@@ -208,21 +206,21 @@ function drawClasica(ctx, product, opts, bgImg, productImg) {
   const commText = product.commission_value > 0
     ? `Comisión: ${formatPrice(product.commission_value)}${product.commission_currency === 'MN' ? ' MN' : ''}`
     : 'Sin comisión';
-  ctx.fillText(commText, CANVAS_SIZE / 2 - 110, y + 34);
+  ctx.fillText(commText, CANVAS_WIDTH / 2 - 110, y + 34);
 
   ctx.fillStyle = 'rgba(255,255,255,.25)';
-  ctx.fillRect(CANVAS_SIZE / 2 + 20, y + 12, 1.5, barH - 24);
+  ctx.fillRect(CANVAS_WIDTH / 2 + 20, y + 12, 1.5, barH - 24);
 
   ctx.fillStyle = WHITE;
   const warrantyText = product.warranty ? `Garantía: ${product.warranty}` : 'Sin garantía';
-  ctx.fillText(warrantyText, CANVAS_SIZE / 2 + 150, y + 34);
+  ctx.fillText(warrantyText, CANVAS_WIDTH / 2 + 150, y + 34);
 
   y = y + barH + 22;
-  drawWhatsappCta(ctx, opts, CANVAS_SIZE / 2, y);
+  drawWhatsappCta(ctx, opts, CANVAS_WIDTH / 2, y);
 
   ctx.fillStyle = TEXT_MUTED;
   ctx.font = '18px "Inter", "Arial", sans-serif';
-  ctx.fillText('DaniMarvis Store — Tu gestor de confianza', CANVAS_SIZE / 2, CANVAS_SIZE - 24);
+  ctx.fillText('DaniMarvis Store — Tu gestor de confianza', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 24);
 }
 
 function drawModerna(ctx, product, opts, bgImg, productImg) {
@@ -230,16 +228,16 @@ function drawModerna(ctx, product, opts, bgImg, productImg) {
 
   if (!bgImg) {
     ctx.fillStyle = DARK;
-    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     ctx.fillStyle = accent;
-    ctx.fillRect(0, 0, CANVAS_SIZE, 18);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, 18);
   }
 
   if (opts.showLogo) drawLogo(ctx, 60, 46, { color: WHITE, accent, muted: '#b9adaa' });
 
-  const imgAreaY = 150;
+  const imgAreaY = 150 + CONTENT_OFFSET_Y;
   const imgSize = 600;
-  const imgX = (CANVAS_SIZE - imgSize) / 2;
+  const imgX = (CANVAS_WIDTH - imgSize) / 2;
   drawProductImage(ctx, product, productImg, imgX, imgAreaY, imgSize, 36);
 
   ctx.textAlign = 'center';
@@ -248,29 +246,29 @@ function drawModerna(ctx, product, opts, bgImg, productImg) {
   const nameLines = wrapText(ctx, product.name, 880);
   let y = imgAreaY + imgSize + 40;
   nameLines.forEach(line => {
-    ctx.fillText(line, CANVAS_SIZE / 2, y);
+    ctx.fillText(line, CANVAS_WIDTH / 2, y);
     y += 48;
   });
 
   y += 14;
   ctx.fillStyle = accent;
   ctx.font = 'bold 72px "Inter", "Arial", sans-serif';
-  ctx.fillText(formatPrice(product.price), CANVAS_SIZE / 2, y);
+  ctx.fillText(formatPrice(product.price), CANVAS_WIDTH / 2, y);
 
   y += 40;
   ctx.strokeStyle = 'rgba(255,255,255,.15)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(CANVAS_SIZE / 2 - 160, y);
-  ctx.lineTo(CANVAS_SIZE / 2 + 160, y);
+  ctx.moveTo(CANVAS_WIDTH / 2 - 160, y);
+  ctx.lineTo(CANVAS_WIDTH / 2 + 160, y);
   ctx.stroke();
 
   y += 20;
-  drawWhatsappCta(ctx, opts, CANVAS_SIZE / 2, y);
+  drawWhatsappCta(ctx, opts, CANVAS_WIDTH / 2, y);
 
   ctx.fillStyle = '#b9adaa';
   ctx.font = '18px "Inter", "Arial", sans-serif';
-  ctx.fillText('DaniMarvis Store — Tu gestor de confianza', CANVAS_SIZE / 2, CANVAS_SIZE - 24);
+  ctx.fillText('DaniMarvis Store — Tu gestor de confianza', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 24);
 }
 
 function drawMinimal(ctx, product, opts, bgImg, productImg) {
@@ -278,14 +276,14 @@ function drawMinimal(ctx, product, opts, bgImg, productImg) {
 
   if (!bgImg) {
     ctx.fillStyle = WHITE;
-    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   }
 
   const hasLogo = opts.showLogo;
-  const imgY = hasLogo ? 190 : 60;
+  const imgY = (hasLogo ? 190 : 60) + CONTENT_OFFSET_Y;
   const imgW = 940;
   const imgH = 520;
-  const imgX = (CANVAS_SIZE - imgW) / 2;
+  const imgX = (CANVAS_WIDTH - imgW) / 2;
 
   if (hasLogo) drawLogo(ctx, 60, 46);
   drawProductImage(ctx, product, productImg, imgX, imgY, imgW, imgH, 20);
@@ -296,32 +294,32 @@ function drawMinimal(ctx, product, opts, bgImg, productImg) {
   const nameLines = wrapText(ctx, product.name, 900);
   let y = imgY + imgH + 40;
   nameLines.forEach(line => {
-    ctx.fillText(line, CANVAS_SIZE / 2, y);
+    ctx.fillText(line, CANVAS_WIDTH / 2, y);
     y += 54;
   });
 
   y += 12;
   ctx.fillStyle = accent;
   ctx.font = 'bold 62px "Inter", "Arial", sans-serif';
-  ctx.fillText(formatPrice(product.price), CANVAS_SIZE / 2, y);
+  ctx.fillText(formatPrice(product.price), CANVAS_WIDTH / 2, y);
 
   y += 42;
-  drawWhatsappCta(ctx, opts, CANVAS_SIZE / 2, y);
+  drawWhatsappCta(ctx, opts, CANVAS_WIDTH / 2, y);
 
   ctx.fillStyle = TEXT_MUTED;
   ctx.font = '16px "Inter", "Arial", sans-serif';
-  ctx.fillText('DaniMarvis Store', CANVAS_SIZE / 2, CANVAS_SIZE - 36);
+  ctx.fillText('DaniMarvis Store', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 36);
 }
 
 function drawOferta(ctx, product, opts, bgImg, productImg) {
   const accent = opts.accentColor;
 
   if (!bgImg) {
-    const grad = ctx.createLinearGradient(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    const grad = ctx.createLinearGradient(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     grad.addColorStop(0, WHITE);
     grad.addColorStop(1, hexToRgba(accent, 0.18));
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   }
 
   ctx.fillStyle = accent;
@@ -337,35 +335,644 @@ function drawOferta(ctx, product, opts, bgImg, productImg) {
   if (opts.showLogo) drawLogo(ctx, 60, 50);
 
   const imgSize = 520;
-  const imgX = (CANVAS_SIZE - imgSize) / 2;
-  drawProductImage(ctx, product, productImg, imgX, 170, imgSize, Math.min(imgSize / 2, 60));
+  const imgX = (CANVAS_WIDTH - imgSize) / 2;
+  const imgAreaY = 170 + CONTENT_OFFSET_Y;
+  drawProductImage(ctx, product, productImg, imgX, imgAreaY, imgSize, Math.min(imgSize / 2, 60));
 
   ctx.textAlign = 'center';
   ctx.fillStyle = DARK;
   ctx.font = 'bold 42px "Georgia", "Times New Roman", serif';
   const nameLines = wrapText(ctx, product.name, 900);
-  let y = 170 + imgSize + 34;
+  let y = imgAreaY + imgSize + 34;
   nameLines.forEach(line => {
-    ctx.fillText(line, CANVAS_SIZE / 2, y);
+    ctx.fillText(line, CANVAS_WIDTH / 2, y);
     y += 52;
   });
 
   y += 12;
   ctx.fillStyle = accent;
   ctx.font = 'bold 68px "Inter", "Arial", sans-serif';
-  ctx.fillText(formatPrice(product.price), CANVAS_SIZE / 2, y);
+  ctx.fillText(formatPrice(product.price), CANVAS_WIDTH / 2, y);
 
   y += 42;
   ctx.fillStyle = TEXT_MUTED;
   ctx.font = '26px "Inter", "Arial", sans-serif';
-  ctx.fillText('Precio especial por tiempo limitado', CANVAS_SIZE / 2, y);
+  ctx.fillText('Precio especial por tiempo limitado', CANVAS_WIDTH / 2, y);
 
   y += 62;
-  drawWhatsappCta(ctx, opts, CANVAS_SIZE / 2, y);
+  drawWhatsappCta(ctx, opts, CANVAS_WIDTH / 2, y);
 
   ctx.fillStyle = TEXT_MUTED;
   ctx.font = '18px "Inter", "Arial", sans-serif';
-  ctx.fillText('DaniMarvis Store — Tu gestor de confianza', CANVAS_SIZE / 2, CANVAS_SIZE - 44);
+  ctx.fillText('DaniMarvis Store — Tu gestor de confianza', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 44);
+}
+
+let gestoresLogo;
+
+async function drawGestores(ctx, product, opts, bgImg, productImg) {
+  ctx.fillStyle = GESTORES_BG;
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  ctx.save();
+  ctx.strokeStyle = '#a2a2a0';
+  ctx.lineWidth = 3.25;
+  ctx.beginPath();
+  ctx.moveTo(0, 178);
+  ctx.lineTo(0, 76);
+  ctx.lineTo(76, 0);
+  ctx.lineTo(258, 0);
+  ctx.moveTo(0, 201);
+  ctx.lineTo(0, 88);
+  ctx.lineTo(88, 0);
+  ctx.lineTo(190, 102);
+  ctx.moveTo(0, 232);
+  ctx.lineTo(0, 112);
+  ctx.lineTo(112, 0);
+  ctx.lineTo(184, 72);
+  ctx.moveTo(822, 0);
+  ctx.lineTo(1002, 0);
+  ctx.lineTo(1080, 78);
+  ctx.lineTo(1080, 246);
+  ctx.moveTo(852, 0);
+  ctx.lineTo(1015, 0);
+  ctx.lineTo(1080, 65);
+  ctx.moveTo(932, 0);
+  ctx.lineTo(1080, 148);
+  ctx.lineTo(1080, 278);
+  ctx.lineTo(976, 174);
+  ctx.lineTo(976, 112);
+  ctx.lineTo(1032, 56);
+  ctx.moveTo(1080, 356);
+  ctx.lineTo(1016, 420);
+  ctx.lineTo(1080, 484);
+  ctx.moveTo(1080, 770);
+  ctx.lineTo(1022, 828);
+  ctx.lineTo(1080, 886);
+  ctx.moveTo(1080, 1002);
+  ctx.lineTo(1030, 1052);
+  ctx.lineTo(1030, 1160);
+  ctx.lineTo(1080, 1210);
+  ctx.moveTo(0, 590);
+  ctx.lineTo(72, 660);
+  ctx.lineTo(0, 730);
+  ctx.moveTo(0, 1150);
+  ctx.lineTo(136, 1286);
+  ctx.lineTo(136, 1440);
+  ctx.moveTo(0, 1190);
+  ctx.lineTo(122, 1312);
+  ctx.lineTo(122, 1440);
+  ctx.moveTo(0, 1230);
+  ctx.lineTo(210, 1440);
+  ctx.moveTo(0, 1268);
+  ctx.lineTo(114, 1382);
+  ctx.lineTo(114, 1440);
+  ctx.moveTo(0, 1310);
+  ctx.lineTo(130, 1440);
+  ctx.moveTo(852, 1440);
+  ctx.lineTo(1080, 1212);
+  ctx.lineTo(1080, 1030);
+  ctx.moveTo(906, 1440);
+  ctx.lineTo(1080, 1266);
+  ctx.moveTo(972, 1440);
+  ctx.lineTo(1080, 1332);
+  ctx.stroke();
+  ctx.fillStyle = '#d2d1cf';
+  ctx.beginPath();
+  ctx.moveTo(0, 590);
+  ctx.lineTo(72, 660);
+  ctx.lineTo(0, 730);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  if (!gestoresLogo) gestoresLogo = await loadImage(GESTORES_LOGO_SRC);
+  ctx.drawImage(gestoresLogo, 215, 22, 650, 185);
+
+  drawOutlinePanel(ctx, 72, 270, 936, 928, 28);
+  const { displayName, supplierCode } = splitGestoresProductName(product.name);
+  drawGestoresTitle(ctx, displayName.toUpperCase(), 112, 292, supplierCode ? 740 : 856, 80);
+  drawGestoresSupplierCode(ctx, supplierCode);
+  drawGestoresFeatures(ctx, product.description, 112, 390, 300, 660);
+  drawProductWithinBounds(ctx, productImg, 438, 380, 530, 670);
+  drawGestoresFooter(ctx, product, opts);
+  drawOutlinePanel(ctx, 72, 1220, 566, 160, 24);
+  drawOutlinePanel(ctx, 660, 1220, 348, 160, 24);
+  drawGestoresInfoBoxes(ctx, supplierCode, product.warranty);
+}
+
+function drawOutlinePanel(ctx, x, y, width, height, radius) {
+  ctx.save();
+  roundRect(ctx, x, y, width, height, radius);
+  ctx.fillStyle = WHITE;
+  ctx.fill();
+  ctx.strokeStyle = '#a0a0a0';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawGestoresTitle(ctx, name, x, y, width, height) {
+  let fontSize = 38;
+  const title = name || 'Producto';
+  while (fontSize > 26) {
+    ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+    if (ctx.measureText(title).width <= width) break;
+    fontSize -= 2;
+  }
+
+  ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+  let lines = wrapText(ctx, title, width);
+  while (lines.length > 2 && fontSize > 20) {
+    fontSize -= 2;
+    ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+    lines = wrapText(ctx, title, width);
+  }
+
+  const lineHeight = fontSize * 1.15;
+  const textY = y + (height - lines.length * lineHeight) / 2;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = DARK;
+  ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+  lines.forEach((line, index) => {
+    ctx.fillText(line, x + width / 2, textY + index * lineHeight);
+  });
+  ctx.restore();
+}
+
+function splitGestoresProductName(name) {
+  const rawName = String(name || '').trim();
+  const match = rawName.match(/\s+\((VL|MM|GE|MP)\)\s*$/i);
+  return {
+    displayName: match ? rawName.slice(0, match.index).trim() : rawName,
+    supplierCode: match ? match[1].toUpperCase() : '',
+  };
+}
+
+function drawGestoresSupplierCode(ctx, code) {
+  if (!code) return;
+  ctx.save();
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#343434';
+  ctx.font = '600 20px "Inter", "Arial", sans-serif';
+  ctx.fillText(code, 968, 332);
+  ctx.restore();
+}
+
+export function getGestoresShippingText(supplierCode) {
+  const code = String(supplierCode || '').trim().toUpperCase();
+  if (code === 'GE' || code === 'MM') {
+    return 'Envío Gratis a Matanzas, Cienfuegos y Villa Clara';
+  }
+  if (code === 'VL' || code === 'MP') {
+    return 'Envío Gratis a Matanzas y Cienfuegos';
+  }
+  return 'Consultar destinos de envío';
+}
+
+export function getGestoresWarrantyText(value) {
+  const raw = String(value || '').trim();
+  const normalized = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (
+    !raw ||
+    /^(?:no\s+tiene|sin)\s+garantia(?:\s+de\s+calidad)?[.!]?$/.test(normalized) ||
+    /^no\s+tiene[.!]?$/.test(normalized) ||
+    /^(?:producto\s+nuevo|ninguna|no\s+aplica|n\/?a)[.!]?$/.test(normalized)
+  ) {
+    return 'Producto Nuevo';
+  }
+  if (/^garantia\s+de\s+calidad[.!]?$/.test(normalized)) return 'Garantía de Calidad';
+
+  const duration = raw
+    .replace(/^garant[ií]a(?:\s+de)?\s*:?\s*/i, '')
+    .replace(/\s*(?:de\s+)?garant[ií]a\s*$/i, '')
+    .trim();
+  return duration ? `${duration} de Garantía` : raw;
+}
+
+function drawGestoresFeatures(ctx, description, x, y, width, height) {
+  const { features: sourceFeatures } = extractProductData(description);
+  const features = sourceFeatures.map(compactGestoresFeature);
+  if (!features.length) return;
+
+  let fontSize = 29;
+  let rows;
+  let totalHeight;
+
+  for (; fontSize >= 20; fontSize--) {
+    ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+    rows = features.map(feature => wrapText(ctx, feature, width - 44));
+    const lineHeight = fontSize * 1.16;
+    const rowGap = fontSize * 0.32;
+    totalHeight = rows.reduce((sum, lines) => sum + lines.length * lineHeight + rowGap, 0) - rowGap;
+    if (totalHeight <= height) break;
+  }
+
+  const lineHeight = fontSize * 1.16;
+  const rowGap = fontSize * 0.32;
+  const sourceLineHeight = lineHeight;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#343434';
+  ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+
+  let currentY = y + Math.max(0, (height - totalHeight) / 2);
+  for (let index = 0; index < rows.length; index++) {
+    const lines = rows[index];
+    const rowHeight = lines.length * lineHeight + rowGap;
+    if (currentY + lines.length * lineHeight > y + height) break;
+
+    drawGestoresFeatureIcon(ctx, sourceFeatures[index], x, currentY + 1, 30);
+    lines.forEach((line, index) => {
+      ctx.fillText(line, x + 44, currentY + index * sourceLineHeight);
+    });
+    currentY += rowHeight;
+  }
+  ctx.restore();
+}
+
+function compactGestoresFeature(feature) {
+  const value = String(feature || '').trim();
+  const colon = value.indexOf(':');
+  if (colon < 1) return value;
+
+  const label = value.slice(0, colon).trim().toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const detail = value.slice(colon + 1).trim();
+  const shortLabels = new Map([
+    ['capacidad total', 'Total'],
+    ['capacidad del refrigerador', 'Refrigerador'],
+    ['capacidad del congelador', 'Congelador'],
+  ]);
+  if (shortLabels.has(label)) return `${shortLabels.get(label)}: ${detail}`;
+  if (['tipo', 'tecnologia', 'sistema de enfriamiento'].includes(label)) return detail;
+  return value;
+}
+
+function drawGestoresFeatureIcon(ctx, feature, x, y, size) {
+  const normalized = String(feature || '').toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  let kind = 'detail';
+  if (/capacidad|volumen|litro|pies/.test(normalized)) kind = 'capacity';
+  else if (/refrigerador|congelador|nevera|puerta|top.?mount/.test(normalized)) kind = 'fridge';
+  else if (/inverter|energia|consumo|volt|potencia|watt/.test(normalized)) kind = 'energy';
+  else if (/enfriamiento|enfria|frio|temperatura|cooling/.test(normalized)) kind = 'cooling';
+  else if (/estante|bandeja|ajustable/.test(normalized)) kind = 'shelf';
+  else if (/led|iluminacion|luz/.test(normalized)) kind = 'light';
+  else if (/garantia|seguridad|proteccion/.test(normalized)) kind = 'shield';
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 24, size / 24);
+  ctx.strokeStyle = '#171717';
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+
+  if (kind === 'capacity') {
+    ctx.moveTo(12, 2);
+    ctx.lineTo(21, 7);
+    ctx.lineTo(12, 12);
+    ctx.lineTo(3, 7);
+    ctx.closePath();
+    ctx.moveTo(3, 7);
+    ctx.lineTo(3, 17);
+    ctx.lineTo(12, 22);
+    ctx.lineTo(21, 17);
+    ctx.lineTo(21, 7);
+    ctx.moveTo(12, 12);
+    ctx.lineTo(12, 22);
+  } else if (kind === 'fridge') {
+    roundRect(ctx, 5, 2, 14, 20, 2);
+    ctx.moveTo(5, 10);
+    ctx.lineTo(19, 10);
+    ctx.moveTo(16, 5);
+    ctx.lineTo(16, 8);
+    ctx.moveTo(16, 13);
+    ctx.lineTo(16, 17);
+  } else if (kind === 'energy') {
+    ctx.moveTo(13, 2);
+    ctx.lineTo(5, 13);
+    ctx.lineTo(11, 13);
+    ctx.lineTo(10, 22);
+    ctx.lineTo(19, 10);
+    ctx.lineTo(13, 10);
+    ctx.closePath();
+  } else if (kind === 'cooling') {
+    for (let angle = 0; angle < Math.PI; angle += Math.PI / 3) {
+      const dx = Math.cos(angle) * 9;
+      const dy = Math.sin(angle) * 9;
+      ctx.moveTo(12 - dx, 12 - dy);
+      ctx.lineTo(12 + dx, 12 + dy);
+      ctx.moveTo(12 + dx * 0.55, 12 + dy * 0.55);
+      ctx.lineTo(12 + dx * 0.3 - dy * 0.2, 12 + dy * 0.3 + dx * 0.2);
+      ctx.moveTo(12 + dx * 0.55, 12 + dy * 0.55);
+      ctx.lineTo(12 + dx * 0.3 + dy * 0.2, 12 + dy * 0.3 - dx * 0.2);
+    }
+  } else if (kind === 'shelf') {
+    ctx.moveTo(4, 4);
+    ctx.lineTo(4, 20);
+    ctx.moveTo(20, 4);
+    ctx.lineTo(20, 20);
+    ctx.moveTo(4, 8);
+    ctx.lineTo(20, 8);
+    ctx.moveTo(4, 13);
+    ctx.lineTo(20, 13);
+    ctx.moveTo(4, 18);
+    ctx.lineTo(20, 18);
+  } else if (kind === 'light') {
+    ctx.arc(12, 9, 6, Math.PI, 0);
+    ctx.lineTo(18, 12);
+    ctx.lineTo(15, 16);
+    ctx.lineTo(9, 16);
+    ctx.lineTo(6, 12);
+    ctx.closePath();
+    ctx.moveTo(9, 19);
+    ctx.lineTo(15, 19);
+    ctx.moveTo(10, 22);
+    ctx.lineTo(14, 22);
+  } else if (kind === 'shield') {
+    ctx.moveTo(12, 2);
+    ctx.lineTo(20, 5);
+    ctx.lineTo(19, 13);
+    ctx.quadraticCurveTo(18, 18, 12, 22);
+    ctx.quadraticCurveTo(6, 18, 5, 13);
+    ctx.lineTo(4, 5);
+    ctx.closePath();
+  } else {
+    ctx.arc(12, 12, 8, 0, Math.PI * 2);
+    ctx.moveTo(12, 8);
+    ctx.lineTo(12, 16);
+    ctx.moveTo(8, 12);
+    ctx.lineTo(16, 12);
+  }
+
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawGestoresFooter(ctx, product, opts) {
+  const numericPrice = Number(product.price || 0);
+  const price = `$ ${numericPrice.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD`;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#171717';
+  ctx.font = 'bold 76px "Inter", "Arial", sans-serif';
+  ctx.fillText(price, 300, 1160);
+  ctx.restore();
+  drawGestoresWhatsapp(ctx, opts, 650, 1094);
+}
+
+function drawGestoresWhatsapp(ctx, opts, x, y) {
+  const configuredPhones = String(opts.whatsappPhones || '')
+    .split(/\s*(?:\/|,|\||;|\r?\n)\s*/)
+    .map(phone => phone.trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  const phones = configuredPhones.length
+    ? configuredPhones
+    : DEFAULT_OPTIONS.whatsappPhones.split(' / ');
+  const iconSize = 54;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(iconSize / 448, iconSize / 512);
+  ctx.fillStyle = '#171717';
+  traceSvgPath(ctx, WHATSAPP_ICON_PATH);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = '#171717';
+  ctx.font = 'bold 27px "Inter", "Arial", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  phones.forEach((phone, index) => {
+    ctx.fillText(phone, x + iconSize + 14, y + 1 + index * 34);
+  });
+  ctx.restore();
+}
+
+function drawGestoresInfoBoxes(ctx, supplierCode, warranty) {
+  drawTruckIcon(ctx, 94, 1267, 78, 64);
+  drawInfoTextBlock(ctx, getGestoresShippingText(supplierCode), 184, 1232, 430, 136, 30);
+
+  drawWarrantyShield(ctx, 680, 1258, 64, 76);
+  drawInfoTextBlock(ctx, getGestoresWarrantyText(warranty), 748, 1232, 244, 136, 30);
+}
+
+function drawInfoTextBlock(ctx, text, x, y, width, height, fontSize) {
+  ctx.save();
+  ctx.fillStyle = '#171717';
+  ctx.font = `bold ${fontSize}px "Inter", "Arial", sans-serif`;
+  const lines = wrapText(ctx, text, width);
+  const lineHeight = fontSize * 1.2;
+  const startY = y + (height - lines.length * lineHeight) / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  lines.forEach((line, index) => {
+    ctx.fillText(line, x + width / 2, startY + index * lineHeight);
+  });
+  ctx.restore();
+}
+
+function drawTruckIcon(ctx, x, y, width, height) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(width / 78, height / 64);
+  ctx.fillStyle = '#111111';
+  ctx.beginPath();
+  ctx.moveTo(5, 15);
+  ctx.lineTo(45, 15);
+  ctx.lineTo(45, 26);
+  ctx.lineTo(59, 26);
+  ctx.lineTo(70, 38);
+  ctx.lineTo(70, 49);
+  ctx.lineTo(5, 49);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = WHITE;
+  ctx.fillRect(49, 30, 9, 9);
+  ctx.fillStyle = '#111111';
+  for (const wheelX of [22, 57]) {
+    ctx.beginPath();
+    ctx.arc(wheelX, 49, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = WHITE;
+    ctx.beginPath();
+    ctx.arc(wheelX, 49, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111111';
+  }
+  ctx.restore();
+}
+
+function drawWarrantyShield(ctx, x, y, width, height) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(width / 64, height / 76);
+  ctx.fillStyle = '#111111';
+  ctx.beginPath();
+  ctx.moveTo(32, 2);
+  ctx.lineTo(59, 12);
+  ctx.lineTo(56, 42);
+  ctx.quadraticCurveTo(53, 59, 32, 73);
+  ctx.quadraticCurveTo(11, 59, 8, 42);
+  ctx.lineTo(5, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = WHITE;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(20, 37);
+  ctx.lineTo(28, 46);
+  ctx.lineTo(45, 27);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawProductWithinBounds(ctx, img, x, y, width, height) {
+  if (!img) {
+    drawImagePlaceholder(ctx, x, y, width, height, 12);
+    return;
+  }
+
+  const bounds = getVisibleImageBounds(img) || {
+    x: 0,
+    y: 0,
+    width: img.width,
+    height: img.height,
+  };
+  const scale = Math.min(width / bounds.width, height / bounds.height);
+  const imageWidth = bounds.width * scale;
+  const imageHeight = bounds.height * scale;
+  ctx.drawImage(
+    img,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    x + (width - imageWidth) / 2,
+    y + (height - imageHeight) / 2,
+    imageWidth,
+    imageHeight,
+  );
+}
+
+function getVisibleImageBounds(img) {
+  const sourceWidth = img.naturalWidth || img.width;
+  const sourceHeight = img.naturalHeight || img.height;
+  if (!sourceWidth || !sourceHeight) return null;
+
+  const analysisScale = Math.min(1, 512 / Math.max(sourceWidth, sourceHeight));
+  const analysisWidth = Math.max(1, Math.round(sourceWidth * analysisScale));
+  const analysisHeight = Math.max(1, Math.round(sourceHeight * analysisScale));
+  const analysisCanvas = document.createElement('canvas');
+  analysisCanvas.width = analysisWidth;
+  analysisCanvas.height = analysisHeight;
+  const analysisContext = analysisCanvas.getContext('2d', { willReadFrequently: true });
+  analysisContext.drawImage(img, 0, 0, analysisWidth, analysisHeight);
+
+  let pixels;
+  try {
+    pixels = analysisContext.getImageData(0, 0, analysisWidth, analysisHeight).data;
+  } catch (error) {
+    if (error?.name === 'SecurityError') return null;
+    throw error;
+  }
+
+  const background = estimateCornerBackground(pixels, analysisWidth, analysisHeight);
+  let minX = analysisWidth;
+  let minY = analysisHeight;
+  let maxX = -1;
+  let maxY = -1;
+  let foregroundCount = 0;
+
+  for (let py = 0; py < analysisHeight; py++) {
+    for (let px = 0; px < analysisWidth; px++) {
+      const offset = (py * analysisWidth + px) * 4;
+      const alpha = pixels[offset + 3];
+      const foreground = alpha > 16 && (
+        alpha < 250 ||
+        Math.max(
+          Math.abs(pixels[offset] - background[0]),
+          Math.abs(pixels[offset + 1] - background[1]),
+          Math.abs(pixels[offset + 2] - background[2]),
+        ) > 18
+      );
+      if (!foreground) continue;
+
+      foregroundCount++;
+      minX = Math.min(minX, px);
+      minY = Math.min(minY, py);
+      maxX = Math.max(maxX, px);
+      maxY = Math.max(maxY, py);
+    }
+  }
+
+  const boundsWidth = maxX - minX + 1;
+  const boundsHeight = maxY - minY + 1;
+  if (
+    foregroundCount < Math.max(12, analysisWidth * analysisHeight * 0.001) ||
+    boundsWidth < analysisWidth * 0.015 ||
+    boundsHeight < analysisHeight * 0.015
+  ) {
+    return null;
+  }
+
+  const paddingX = Math.max(2, Math.ceil(boundsWidth * 0.025));
+  const paddingY = Math.max(2, Math.ceil(boundsHeight * 0.025));
+  const cropX = Math.max(0, minX - paddingX);
+  const cropY = Math.max(0, minY - paddingY);
+  const cropRight = Math.min(analysisWidth, maxX + paddingX + 1);
+  const cropBottom = Math.min(analysisHeight, maxY + paddingY + 1);
+  const scaleX = sourceWidth / analysisWidth;
+  const scaleY = sourceHeight / analysisHeight;
+
+  return {
+    x: cropX * scaleX,
+    y: cropY * scaleY,
+    width: (cropRight - cropX) * scaleX,
+    height: (cropBottom - cropY) * scaleY,
+  };
+}
+
+function estimateCornerBackground(pixels, width, height) {
+  const sampleSize = Math.max(1, Math.floor(Math.min(width, height) * 0.025));
+  const channels = [[], [], []];
+  const corners = [
+    [0, 0],
+    [width - sampleSize, 0],
+    [0, height - sampleSize],
+    [width - sampleSize, height - sampleSize],
+  ];
+
+  for (const [startX, startY] of corners) {
+    for (let y = startY; y < startY + sampleSize; y++) {
+      for (let x = startX; x < startX + sampleSize; x++) {
+        const offset = (y * width + x) * 4;
+        if (pixels[offset + 3] < 250) continue;
+        channels[0].push(pixels[offset]);
+        channels[1].push(pixels[offset + 1]);
+        channels[2].push(pixels[offset + 2]);
+      }
+    }
+  }
+
+  if (!channels[0].length) return [255, 255, 255];
+  return channels.map(values => {
+    values.sort((a, b) => a - b);
+    return values[Math.floor(values.length / 2)];
+  });
 }
 
 function drawPostal(ctx, product, opts, bgImg, productImg) {
@@ -374,7 +981,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
 
   if (!bgImg) {
     ctx.fillStyle = NAVY;
-    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   }
 
   const slogan = extractSloganText(product);
@@ -382,7 +989,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
   // ── Header ──────────────────────────────────────────────────
   const headerH = 96;
   ctx.fillStyle = 'rgba(255,255,255,.06)';
-  ctx.fillRect(0, 0, CANVAS_SIZE, headerH);
+  ctx.fillRect(0, 0, CANVAS_WIDTH, headerH);
   if (opts.showLogo) {
     drawLogo(ctx, 60, (headerH - 56) / 2, { color: WHITE, accent: YELLOW, muted: 'rgba(255,255,255,.5)' });
   }
@@ -395,7 +1002,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
   const nameLines = wrapText(ctx, nameUpper, 860);
   let y = headerH + 74;
   nameLines.forEach(line => {
-    ctx.fillText(line, CANVAS_SIZE / 2, y);
+    ctx.fillText(line, CANVAS_WIDTH / 2, y);
     y += 60;
   });
 
@@ -403,7 +1010,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
     y += 4;
     ctx.fillStyle = 'rgba(255,255,255,.8)';
     ctx.font = 'italic 30px "Georgia", "Times New Roman", serif';
-    ctx.fillText(slogan, CANVAS_SIZE / 2, y);
+    ctx.fillText(slogan, CANVAS_WIDTH / 2, y);
     y += 30;
   } else {
     y += 24;
@@ -411,7 +1018,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
 
   // ── Sistema de radios 1:3 ─────────────────────────────────────
   // grande = hombros diagonales del amarillo · contenido = esquinas del blanco
-  const RADIUS_BIG = Math.round(CANVAS_SIZE * 0.075);   // ≈81px (7.5% del lienzo)
+  const RADIUS_BIG = Math.round(CANVAS_WIDTH * 0.075);   // ≈81px (7.5% del lienzo)
   const RADIUS_SMALL = Math.round(RADIUS_BIG / 3);      // ≈27px
 
   // ── Módulo de precio (blanco): se mide primero — su ancho y su
@@ -430,8 +1037,8 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
 
   // Panel más cuadrado: ancho reducido y centrado (antes ocupaba
   // todo el ancho del lienzo y quedaba muy apaisado)
-  const zoneW = Math.round(CANVAS_SIZE * 0.7);
-  const zoneX = Math.round((CANVAS_SIZE - zoneW) / 2);
+  const zoneW = Math.round(CANVAS_WIDTH * 0.7);
+  const zoneX = Math.round((CANVAS_WIDTH - zoneW) / 2);
 
   // Bordes derechos alineados sobre la misma vertical (arista continua)
   const priceX = zoneX + zoneW - priceW;
@@ -439,7 +1046,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
   // Costura: el blanco aterriza de lleno sobre el borde superior del amarillo
   const zoneY = priceY + priceH;
 
-  const footerRowY = CANVAS_SIZE - 164;
+  const footerRowY = CANVAS_HEIGHT - 164;
   const zoneBottom = footerRowY - 34;
   const zoneH = Math.max(300, zoneBottom - zoneY);
 
@@ -454,7 +1061,7 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
 
   // Foto del producto: ~4.5% de aire interior, el conjunto respira
   // apoyado sobre la zona baja del panel (más aire arriba que abajo)
-  const imgPad = Math.round(CANVAS_SIZE * 0.045);
+  const imgPad = Math.round(CANVAS_WIDTH * 0.045);
   const imgPadTop = Math.round(imgPad * 1.7);
   const imgX = zoneX + imgPad;
   const imgW = zoneW - imgPad * 2;
@@ -505,13 +1112,13 @@ function drawPostal(ctx, product, opts, bgImg, productImg) {
   ctx.fillStyle = YELLOW;
   ctx.font = '34px "Arial", sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText('🚚', CANVAS_SIZE - 60, footerRowY + 36);
+  ctx.fillText('🚚', CANVAS_WIDTH - 60, footerRowY + 36);
   ctx.fillStyle = WHITE;
   ctx.font = 'italic bold 30px "Georgia", "Times New Roman", serif';
   ctx.textAlign = 'right';
-  ctx.fillText('Envío Gratis', CANVAS_SIZE - 105, footerRowY + 36);
+  ctx.fillText('Envío Gratis', CANVAS_WIDTH - 105, footerRowY + 36);
 
-  drawWhatsappCta(ctx, opts, CANVAS_SIZE / 2, footerRowY + 70);
+  drawWhatsappCta(ctx, opts, CANVAS_WIDTH / 2, footerRowY + 70);
 }
 
 function isSloganCode(slogan) {

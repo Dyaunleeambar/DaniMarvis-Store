@@ -39,8 +39,9 @@ process.env.PROXY_SERVER = 'http://proxy-de-entorno:8080';
 const { initDB, getDB } = await import('../backend/db/database.js');
 const {
   getAccountConfig, getCuentasConfig, setCuentaActiva, getCuentaActivaId,
-  ACCOUNT_DEFAULTS, normalizarFbProfile,
+  getPublicationAccountId, ACCOUNT_DEFAULTS, normalizarFbProfile,
 } = await import('../backend/lib/accountConfig.js');
+const { pickForRun } = await import('../backend/lib/groupPublisher/cola.js');
 
 /** Guarda `cuentas` pasando por el merge real, igual que hace PUT /api/settings. */
 function guardarCuentas(cuentas) {
@@ -55,6 +56,12 @@ function guardarCuentas(cuentas) {
 }
 
 await initDB();
+
+console.log('\n0. migración de asignación de cuenta por publicación');
+{
+  const columns = getDB().prepare('PRAGMA table_info(publications)').all().map(row => row.name);
+  ok('publications tiene account_id', columns.includes('account_id'), columns.join(', '));
+}
 
 console.log('\n1. sin nada guardado: prevalece el entorno y los defaults');
 {
@@ -102,6 +109,39 @@ console.log('\n3. campos sin configurar caen al default, no al entorno de otra c
   ok('perfil vacío cae al default de B', B.profileDir === ACCOUNT_DEFAULTS.B.profileDir, B.profileDir);
 }
 
+console.log('\n3b. la cuenta asignada a cada publicación prevalece en su modo');
+{
+  guardarCuentas({ modo: 'por_publicacion', cuenta_default: 'B' });
+  ok('A asignada se resuelve como A', getPublicationAccountId('A') === 'A');
+  ok('B asignada se resuelve como B', getPublicationAccountId('B') === 'B');
+  ok('un evento antiguo usa la cuenta predeterminada B', getPublicationAccountId(null) === 'B');
+  ok('una asignación inválida usa la cuenta predeterminada B', getPublicationAccountId('Z') === 'B');
+
+  const db = getDB();
+  for (const [id, accountId] of [['pub-a', 'A'], ['pub-b', 'B'], ['pub-default', null]]) {
+    db.prepare('INSERT INTO publications (id, account_id) VALUES (?, ?)').run(id, accountId);
+    db.prepare(`
+      INSERT INTO publication_queue (id, publication_id, group_name, group_url)
+      VALUES (?, ?, ?, ?)
+    `).run(`queue-${id}`, id, `Grupo ${id}`, `https://www.facebook.com/groups/${id}`);
+  }
+  const accountSettings = { modo: 'por_publicacion', cuenta_default: 'B' };
+  const runA = pickForRun({}, { auto: false, force: true, accountId: 'A', accountSettings });
+  const runB = pickForRun({}, { auto: false, force: true, accountId: 'B', accountSettings });
+  ok('una corrida A deja fuera publicaciones asignadas a B',
+    runA.length === 1 && runA[0].publication_id === 'pub-a', JSON.stringify(runA.map(row => row.publication_id)));
+  ok('una corrida B incluye su asignación y eventos antiguos por defecto',
+    runB.length === 2 && runB.every(row => ['pub-b', 'pub-default'].includes(row.publication_id)),
+    JSON.stringify(runB.map(row => row.publication_id)));
+
+  guardarCuentas({ modo: 'A', cuenta_default: 'B' });
+  ok('el modo global fijo A prevalece sobre la asignación individual',
+    getPublicationAccountId('B') === 'A');
+  guardarCuentas({ modo: 'alternado', cuenta_default: 'B' });
+  ok('el modo alternado sigue resolviéndose por corrida',
+    getPublicationAccountId('B') === null);
+}
+
 console.log('\n4. la cuenta activa que publica cambia en caliente');
 {
   guardarCuentas({ modo: 'alternado' });
@@ -122,6 +162,7 @@ console.log('\n5. mergePublishConfig: `cuentas` se fusiona cuenta por cuenta');
     agenda: { auto: true, lote_desde: 'Grupo con cursor' },
     cuentas: {
       modo: 'alternado',
+      cuenta_default: 'A',
       A: { label: 'A', profileDir: 'C:/a', debugPort: 9222, proxy: '' },
       B: { label: 'B', profileDir: 'C:/b', debugPort: 9223, proxy: 'http://b:8080' },
     },
@@ -133,6 +174,17 @@ console.log('\n5. mergePublishConfig: `cuentas` se fusiona cuenta por cuenta');
   ok('y conserva su perfil y puerto', soloA.cuentas.A.profileDir === 'C:/a' && soloA.cuentas.A.debugPort === 9222, JSON.stringify(soloA.cuentas.A));
   ok('el proxy de B NO se pierde', soloA.cuentas.B.proxy === 'http://b:8080', JSON.stringify(soloA.cuentas.B));
   ok('B queda intacto', soloA.cuentas.B.profileDir === 'C:/b' && soloA.cuentas.B.debugPort === 9223);
+
+  const porPublicacion = mergePublishConfig(base, {
+    cuentas: { modo: 'por_publicacion', cuenta_default: 'B' },
+  });
+  ok('se admite el modo por publicación', porPublicacion.cuentas.modo === 'por_publicacion');
+  ok('se guarda la cuenta predeterminada', porPublicacion.cuentas.cuenta_default === 'B');
+  const modoInvalido = mergePublishConfig(base, {
+    cuentas: { modo: 'desconocido', cuenta_default: 'Z' },
+  });
+  ok('no se guardan modo ni cuenta predeterminada inválidos',
+    modoInvalido.cuentas.modo === 'alternado' && modoInvalido.cuentas.cuenta_default === 'A');
 
   const otro = mergePublishConfig(base, { master: { on: true } });
   ok('un guardado que no menciona cuentas las conserva completas',

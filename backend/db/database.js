@@ -107,6 +107,7 @@ export async function initDB() {
   migratePublicationDate();
   migratePublicationProductIds();
   migratePublicationGroupSearchQuery();
+  migratePublicationAccount();
   migrateExportsKind();
   migratePubQueue();
   migratePubAgenda();
@@ -317,6 +318,7 @@ function createSchema() {
       product_name TEXT DEFAULT '',
       publish_text TEXT DEFAULT '',
       images TEXT DEFAULT '[]',
+      account_id TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (product_id) REFERENCES products(id)
@@ -504,6 +506,12 @@ function migratePublicationProductIds() {
 function migratePublicationGroupSearchQuery() {
   try {
     db.exec("ALTER TABLE publications ADD COLUMN group_search_query TEXT DEFAULT ''");
+  } catch (_) {}
+}
+
+function migratePublicationAccount() {
+  try {
+    db.exec('ALTER TABLE publications ADD COLUMN account_id TEXT');
   } catch (_) {}
 }
 

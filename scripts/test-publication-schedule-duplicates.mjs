@@ -21,5 +21,9 @@ assert.match(routeSource, /fecha u hora ya pasada/);
 assert.match(routeSource, /mismo horario más de una vez/);
 assert.match(routeSource, /rotate_groups/);
 assert.match(routeSource, /transaccion\(db/);
+assert.match(routeSource, /resolveAccountAssignment/);
+assert.match(routeSource, /orig\.account_id \|\| null/);
+assert.match(viewSource, /name="account_id"/);
+assert.match(viewSource, /payload\.account_id/);
 
 console.log('Duplicado múltiple: modal, validación y batch transaccional OK');

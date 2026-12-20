@@ -21,7 +21,7 @@ function extractCodeAndName(name) {
   };
 }
 
-function extractProductData(description) {
+export function extractProductData(description) {
   const text = String(description || '');
   const sectionMatch = text.match(/caracter[ií]sticas esenciales\s*:/i);
   const brandMatch = text.match(/^\s*(?:💥\s*)?marca(?:\s*\/\s*modelo)?\s*:\s*(.+?)\s*$/imu);
@@ -103,56 +103,37 @@ export function buildAdvertisingPrompt(product, options = {}) {
     : 'No hay características listadas en la ficha; no inventar especificaciones.';
   const contacts = formatPhones(options.whatsappPhones);
 
-  return `Genera un flyer publicitario profesional para DaniMarvis-Store.
+  return `Crea un flyer DaniMarvis-Store con las imágenes adjuntas del producto y del logo oficial.
 
-DATOS DEL PRODUCTO — fuente de verdad; conservarlos sin variar:
-Nombre del producto: ${displayName}
-${brand ? `Marca: ${brand}\n` : 'Marca: no especificada en la ficha; no inferirla.\n'}Categoría: ${String(product.category || '').trim() || 'No especificada; no inferirla.'}
-Características:
+DATOS VERIFICADOS — no inventar ni alterar:
+Producto: ${displayName}
+${brand ? `Marca: ${brand}\n` : ''}Características (solo los 7 primeros bullets, en orden):
 ${featureBlock}
-Precio: ${formatPrice(product.price)}
+Precio exacto: ${formatPrice(product.price)}
 ${supplierCode
-    ? `Código del proveedor: ${supplierCode} (usar únicamente como código visual; no incluirlo en el nombre del producto).`
-    : 'No hay código de proveedor al final del nombre; no inventar ni reservar espacio para uno.'}
+    ? `Código proveedor: ${supplierCode} (solo esquina superior derecha; nunca en el nombre).`
+    : 'Sin código de proveedor; omitirlo.'}
 ${normalizeWarranty(product.warranty)}
-Envío: ${getShippingInstruction(product.provider_name)}
-Condición: Producto Nuevo.
-Contacto WhatsApp:
+${getShippingInstruction(product.provider_name)}
+Producto Nuevo.
+WhatsApp:
 ${contacts}
 
-REFERENCIAS:
-- Usa la imagen del producto y el logo oficial de DaniMarvis Store que se adjuntan como referencias.
-- Conserva fielmente la forma, proporciones, materiales, colores, controles, accesorios y embalaje del producto.
-- Usa el logo oficial sin modificaciones, manteniendo sus proporciones, colores y elementos.
+DISEÑO:
+- Vertical 4:5; producto protagonista (40-55%). Conserva fielmente su forma, proporciones, materiales, colores, controles y accesorios reales.
+- Logo oficial intacto, sin recrearlo, arriba a la izquierda.
+- ${supplierCode ? `Código ${supplierCode} pequeño y sutil arriba a la derecha.` : 'Sin código: no reservar espacio.'}
+- Nombre debajo del logo, en mayúsculas, condensado tipo Bebas Neue y cromado plateado (acabado solo para el nombre).
+- Usa solo los 7 primeros bullets, en orden. Resume cada uno al mínimo legible sin perder sentido ni cambiar nombres, cifras o unidades. Un icono lineal blanco por bullet; no inventes datos.
+- Coloca los bullets en una columna izquierda bajo el título, con espacio visible respecto al producto. Nunca cubras su silueta ni invadas el footer; no pongas el precio en esta columna.
+- REGLA CRÍTICA: el precio exacto aparece UNA SOLA VEZ en toda la imagen, únicamente en la primera línea del footer. No lo repitas junto al producto, encima del footer, en una etiqueta, sello, cartel ni otra zona.
+- Footer inferior con EXACTAMENTE 2 líneas horizontales. Línea 1: solo el precio, grande y dorado, a la izquierda; a la derecha, en la misma línea, icono blanco de WhatsApp y los 2 números apilados. Precio y CTA comparten esta línea.
+- Línea 2: solo garantía, envío confirmado y “Producto Nuevo”, en tres módulos compactos con iconos blancos y separadores finos. No repetir precio, icono de WhatsApp ni teléfonos en esta línea.
+- Sin rótulos del bloque de datos, CTA escrito, frases de compra, eslóganes ni texto junto al icono de WhatsApp. Mantén márgenes y aire; no satures.
 
-FORMATO Y COMPOSICIÓN:
-- Flyer vertical 4:5.
-- Adapta la composición al producto. Jerarquía visual: producto → marca → nombre/categoría → información esencial → precio y contacto → datos secundarios.
-- El producto es protagonista y debe ocupar aproximadamente el 40-55 % del flyer.
-- Coloca el logo en la esquina superior izquierda, visible pero sin competir con el producto.
-- ${supplierCode ? `Coloca el código ${supplierCode} pequeño, minimalista y sutil en la esquina superior derecha.` : 'No reserves espacio para un código de proveedor.'}
-- Coloca el nombre debajo del logo y encima de las características. Ajusta la composición si hace falta, sin tapar ni reducir visualmente el producto.
-- El nombre va en mayúsculas, con tipografía sans serif condensada tipo Bebas Neue y acabado metálico plateado/cromado con reflejos sutiles. Este acabado se aplica solo al nombre.
-- Muestra como máximo los siete primeros datos de la lista de características proporcionada, respetando su orden. No agregues datos posteriores ni inventes otros.
-- Ubica los bullets en una columna exclusiva a la izquierda del producto, claramente separada de su silueta y sin superponerse al producto. Centra verticalmente la columna en el espacio entre el título y el precio, dejando márgenes visibles arriba, abajo y entre texto e imagen.
-- Reduce cada bullet a la expresión más breve que conserve su sentido. Puedes quitar palabras introductorias redundantes, pero conserva fielmente cada dato, nombre, cifra y unidad; no cambies ni infieras características.
-- Usa un icono lineal blanco, minimalista y pertinente por bullet. Mantén cada línea breve y legible; si no cabe con claridad, simplifica su redacción sin perder el dato antes de reducir el tamaño o acercarla al producto.
-- El precio debe ser grande, muy legible y dorado metálico. Escríbelo exactamente como se indica, sin etiquetas previas.
-- El footer tiene exactamente dos líneas informativas. En la primera, coloca el precio a la izquierda y, en la misma línea horizontal, a la derecha el icono lineal blanco de WhatsApp con los dos números indicados apilados verticalmente.
-- No incluyas texto de CTA, frases de compra, eslóganes ni texto entre el precio y el contacto. El icono de WhatsApp y los números son el único llamado a la acción; junto a ellos no debe aparecer ningún texto adicional.
-- En la segunda línea del footer coloca módulos compactos con garantía, envío confirmado y el texto exacto "Producto Nuevo". Usa iconos lineales blancos pequeños y separadores verticales finos.
-- Reserva aproximadamente 15-20 % del espacio para precio y contacto y 10-15 % para características; mantén los datos secundarios compactos.
-- Conserva márgenes, alineación y espacios amplios; evita saturar el diseño.
+ESTILO:
+- Fondo carbón/grafito/negro, humo sutil y transición pared-suelo. Luz ámbar tenue ambiental detrás y bajo el producto; silueta bien separada.
+- Blanco para datos, dorado solo para el precio único del footer y naranja solo para la luz.
 
-ESTILO VISUAL:
-- Fondo de estudio en tonos carbón, grafito y negro, con textura ahumada sutil y transición discreta entre pared y suelo.
-- Mantén el fondo ligeramente aclarado respecto al negro para conservar contraste. Añade luz cálida tenue dorada o ámbar cerca del suelo y detrás del producto, como iluminación ambiental, sin marco ni resplandor exagerado.
-- Separa el producto del fondo para distinguir claramente sus bordes, materiales y silueta.
-- Usa blanco para el texto técnico y la información secundaria. Reserva el dorado metálico para el precio y detalles de valor. El naranja solo puede aparecer en la iluminación ambiental, nunca en textos ni iconos.
-
-RESTRICCIONES Y VERIFICACIÓN:
-- No inventes ni alteres características, precio, código, garantía, zonas de envío, contactos ni accesorios.
-- "Producto Nuevo" es un dato fijo para todos los productos y debe aparecer siempre en la segunda línea del footer; no inferirlo de disponibilidad o estado activo.
-- No generes frases de CTA, compra ni eslóganes; el contacto visual se limita al icono de WhatsApp y los dos números indicados.
-- Comprueba que todos los textos sean exactos y legibles, el código (si existe) sea correcto, el logo permanezca intacto y no haya sellos grandes ni cajas verdes de WhatsApp.`;
+Verifica legibilidad y exactitud. No inventes precio, características, código, garantía, envío, contactos ni accesorios. “Producto Nuevo” siempre aparece. Sin sellos grandes ni cajas verdes de WhatsApp.`;
 }

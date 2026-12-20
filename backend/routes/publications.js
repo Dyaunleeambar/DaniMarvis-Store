@@ -62,6 +62,16 @@ function resolveGroupSearchQuery(value) {
   return { query };
 }
 
+function resolveAccountAssignment(body) {
+  if (!Object.prototype.hasOwnProperty.call(body || {}, 'account_id')) return { omitted: true };
+  const value = body.account_id;
+  if (value === null || value === '') return { account_id: null };
+  if (typeof value !== 'string' || !['A', 'B'].includes(value.trim().toUpperCase())) {
+    return { error: 'La cuenta de publicación debe ser A o B' };
+  }
+  return { account_id: value.trim().toUpperCase() };
+}
+
 router.get('/', (req, res) => {
   const db = getDB();
   const publications = db.prepare(`
@@ -96,6 +106,8 @@ router.post('/', (req, res) => {
 
   const groupSearch = resolveGroupSearchQuery(req.body?.group_search_query);
   if (groupSearch.error) return res.status(400).json({ error: groupSearch.error });
+  const account = resolveAccountAssignment(req.body);
+  if (account.error) return res.status(400).json({ error: account.error });
   const selected = resolveSelectedProducts(db, req.body);
   if (selected.error) return res.status(400).json({ error: selected.error });
   const association = productAssociation(selected.ids, selected.rows);
@@ -110,8 +122,8 @@ router.post('/', (req, res) => {
   const sortOrder = (maxOrder?.m ?? -1) + 1;
 
   db.prepare(
-    'INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, association.product_id, association.product_ids, groupSearch.query || '', association.product_name, publish_text, imagesStr, date, sortOrder);
+    'INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, sort_order, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, association.product_id, association.product_ids, groupSearch.query || '', association.product_name, publish_text, imagesStr, date, sortOrder, account.account_id || null);
 
   const created = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
   res.status(201).json(decoratePublication(created));
@@ -130,9 +142,15 @@ router.put('/:id', (req, res) => {
 
   const groupSearch = resolveGroupSearchQuery(req.body?.group_search_query);
   if (groupSearch.error) return res.status(400).json({ error: groupSearch.error });
+  const account = resolveAccountAssignment(req.body);
+  if (account.error) return res.status(400).json({ error: account.error });
   if (!groupSearch.omitted) {
     db.prepare("UPDATE publications SET group_search_query = ?, updated_at = datetime('now') WHERE id = ?")
       .run(groupSearch.query, req.params.id);
+  }
+  if (!account.omitted) {
+    db.prepare("UPDATE publications SET account_id = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(account.account_id, req.params.id);
   }
 
   const selected = resolveSelectedProducts(db, req.body, true);
@@ -241,10 +259,10 @@ router.post('/:id/duplicate', (req, res) => {
 
   const id = uuid();
   db.prepare(`
-    INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, account_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text,
-    orig.images || '[]', new Date().toISOString());
+    orig.images || '[]', new Date().toISOString(), orig.account_id || null);
 
   const copy = db.prepare('SELECT * FROM publications WHERE id = ?').get(id);
   res.status(201).json(decoratePublication(copy));
@@ -310,10 +328,10 @@ router.post('/:id/duplicate-schedules', async (req, res) => {
         const iso = normalizedSchedules[index];
         const copyId = uuid();
         db.prepare(`
-          INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, account_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(copyId, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '',
-          orig.product_name, orig.publish_text, orig.images || '[]', iso);
+          orig.product_name, orig.publish_text, orig.images || '[]', iso, orig.account_id || null);
 
         if (rotate_groups) {
           const group = rotation[index];
@@ -409,9 +427,9 @@ router.post('/:id/planificar', async (req, res) => {
 
     const id = uuid();
     db.prepare(`
-      INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text, orig.images || '[]', iso);
+      INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, account_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text, orig.images || '[]', iso, orig.account_id || null);
 
     // variant_text e images en blanco/NULL para que el publicador herede el
     // texto y las imágenes de la publicación (COALESCE pq.images, p.images).
@@ -440,9 +458,9 @@ router.post('/:id/planificar', async (req, res) => {
 
   const id = uuid();
   db.prepare(`
-    INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text, orig.images || '[]', iso);
+    INSERT INTO publications (id, product_id, product_ids, group_search_query, product_name, publish_text, images, publication_date, account_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, orig.product_id, orig.product_ids || '[]', orig.group_search_query || '', orig.product_name, orig.publish_text, orig.images || '[]', iso, orig.account_id || null);
 
   for (const v of vivos) {
     db.prepare(`

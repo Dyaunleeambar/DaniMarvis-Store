@@ -38,7 +38,7 @@ Este sistema permite a un **gestor de ventas**:
 1. **Registrar productos** de múltiples importadores con precio, comisión (USD o MN), garantía y múltiples imágenes.
 2. **Administrar proveedores** con sus datos de contacto, información adicional y moneda de comisión (USD o MN).
 3. **Registrar ventas** con cálculo automático de comisiones en la moneda del proveedor y seguimiento de entregas.
-4. **Generar imágenes promocionales** 1080x1080 con 5 plantillas distintas, fondo con IA y personalización completa de colores y textos.
+4. **Generar imágenes promocionales** 1080x1440 (3:4) con la plantilla Gestores, logo y fondo geométrico fijos.
 5. **Exportar reportes PDF** de productos con selección de campos y estilos (tabla o lista detallada).
 6. **Importar precios desde imágenes** del proveedor usando OCR (tesseract.js), con detección automática de productos y precios.
 7. **Reglas de garantía automáticas** — asignar texto de garantía por palabra clave según proveedor.
@@ -82,7 +82,7 @@ Los importadores proporcionan productos y se encargan del envío directo al clie
 | **JavaScript Vanilla** (ES Modules) | Sin frameworks |
 | **HTML5** | Estructura semántica |
 | **CSS3** (nativo) | Sin preprocesadores |
-| **Canvas API** | Generación de imágenes 1080x1080 |
+| **Canvas API** | Generación de imágenes 1080x1440 (3:4) |
 | **IndexedDB** | Caché offline en navegador |
 | **jsPDF** + jsPDF-AutoTable | Generación de reportes PDF |
 | **JSZip** | Empaquetado ZIP para descarga masiva de imágenes |
@@ -327,7 +327,7 @@ DaniMarvisStore/
 │       │       └── index.js   # Auth, caché + invalidación de productos
 │       ├── utils/
 │       │   ├── utils.js       # formatUSD, formatMN, formatCommission, fechas, IDs, debounce, extractSlogan
-│       │   ├── imageGenerator.js  # Motor Canvas para imágenes 1080x1080 (5 plantillas)
+│       │   ├── imageGenerator.js  # Motor Canvas para imágenes 1080x1440 (3:4)
 │       │   └── pdfGenerator.js    # Generador de PDF con jsPDF
 │       ├── lib/
 │       │   ├── jspdf.umd.min.js           # jsPDF
@@ -764,24 +764,18 @@ El frontend es una **SPA** (Single Page Application) construida con JavaScript v
 
 ## Generador de Imágenes
 
-El generador produce imágenes **1080x1080px** (formato estándar para Facebook e Instagram) con **5 plantillas** distintas:
+El generador produce imágenes **1080x1440px (3:4)** con la plantilla **Gestores**:
 
-### Plantillas disponibles
+### Plantilla disponible
 
 | Plantilla | Estilo | Descripción |
 |-----------|--------|-------------|
-| **Clásica** | Claro | Degradado claro, logo, círculo y barra de información |
-| **Moderna** | Oscuro | Fondo oscuro con acento de color |
-| **Minimal** | Limpio | Imagen grande y texto limpio |
-| **Oferta** | Claro | Insignia OFERTA con precio destacado |
-| **Postal DM** | Oscuro | Estilo DaniMarvis Store con gradiente azul-naranja |
+| **Gestores** | Claro | Logo oficial, fondo geométrico, producto, título y bullets; precio, contacto, envío y garantía |
 
 ### Características
 
-- **Fondo con IA** — Genera fondos creativos gratuitos con Pollinations (sin token ni cuenta)
-- **6 colores de acento** — Rosa, rojo, verde, azul, púrpura, naranja
-- **Texto CTA configurable** — Personalizar texto del llamado a la acción
-- **Logo configurable** — Mostrar/ocultar logo de la tienda
+- **Diseño fijo** — Logo y fondo geométrico oficiales, sin texto ni colores configurables
+- **Contacto configurable** — Editar los números de WhatsApp mostrados en el flyer
 - **Vista previa en tiempo real** — Previsualizar antes de descargar
 - **Descarga individual** — PNG de cada producto seleccionado
 - **Descarga masiva ZIP** — Empaquetar todas las imágenes en un archivo ZIP
@@ -789,10 +783,9 @@ El generador produce imágenes **1080x1080px** (formato estándar para Facebook 
 ### Cómo usarlo
 
 1. Ve a **Exportaciones** → pestaña **Imágenes** en el panel.
-2. Selecciona los productos (filtros por categoría y búsqueda).
-3. Elige la plantilla, colores y textos.
-4. Opcionalmente genera un fondo con IA.
-5. Previsualiza y descarga como PNG o ZIP.
+2. Selecciona los productos que quieras exportar; inicialmente no hay ninguno marcado.
+3. Configura los números de contacto de WhatsApp si es necesario.
+4. Previsualiza y descarga como PNG o ZIP.
 
 Las imágenes se generan **100% en el cliente** usando Canvas API — no ocupan recursos del servidor.
 
@@ -909,7 +902,7 @@ Si el producto se llama "Nevera No Frost 300L", coincide con ambas keywords de F
 
 ## Generación e importación de imágenes
 
-La sección **Exportaciones → Imágenes** conserva el generador local de imágenes promocionales, la generación opcional de fondos con Pollinations y la importación de imágenes terminadas desde una carpeta. Cada producto también permite copiar un prompt publicitario con sus datos de ficha, código de proveedor, garantía y envío confirmado. El prompt limita los bullets a las siete primeras características, pide una columna izquierda separada del producto y que el texto se reduzca a lo mínimo legible sin alterar los datos. El footer muestra precio y contacto de WhatsApp en la primera línea, garantía, envío y “Producto Nuevo” en la segunda; no solicita frases CTA ni eslóganes.
+La sección **Exportaciones → Imágenes** utiliza únicamente la plantilla Gestores, permite configurar los teléfonos de contacto e importar imágenes terminadas desde una carpeta. La lista inicia sin productos seleccionados. Cada producto también permite copiar un prompt publicitario compacto con sus datos de ficha, código de proveedor, garantía y envío confirmado; omite el rótulo de categoría. Limita los bullets a las siete primeras características, en una columna izquierda separada del producto y resumidas sin alterar su sentido, cifras ni unidades. El footer tiene exactamente dos líneas: el precio aparece una sola vez, junto al icono y los teléfonos de WhatsApp en la primera; garantía, envío y “Producto Nuevo” van en la segunda. No solicita frases CTA ni eslóganes.
 
 ---
 
@@ -1064,7 +1057,8 @@ Se configuran en **Ajustes → "Cuentas de Facebook (A y B)"**, sin tocar variab
 
 | Campo | Qué es |
 |-------|--------|
-| **Cuenta que publica** | `alternado` (una corrida A, la siguiente B), o fijar `A` / `B` |
+| **Cuenta que publica** | `alternado` (una corrida A, la siguiente B), fijar `A` / `B`, o `por publicación` para elegir A/B en cada evento del Planificador |
+| **Cuenta predeterminada** | En modo `por publicación`, se preselecciona para publicaciones nuevas y se usa para eventos antiguos que todavía no tienen cuenta asignada |
 | **Nombre / etiqueta** | Cómo se muestra la cuenta en los modales |
 | **Puerto de depuración de Chrome** | Puerto CDP de esa cuenta (`9222` para A, `9223` para B). Deben ser **distintos**. |
 | **Perfil de Chrome** | Ruta del `--user-data-dir` donde vive la sesión de Facebook de esa cuenta. Deben ser **distintas** (dos Chrome no comparten perfil). |
@@ -1081,6 +1075,8 @@ Defaults por cuenta (`backend/lib/accountConfig.js`, `ACCOUNT_DEFAULTS`):
 | B | `9223` | `C:/Users/Dani/fb-leave/fb-debug-perfil-b` |
 
 La cuenta activa se ve en `GET /api/status` (`account`, `label`, `cuentas[]`, `modo`) y en los modales de **Distribuir en el día** y **Duplicar día a otro** (rótulo "Cuenta …").
+
+En modo **por publicación**, el selector del Planificador asigna la cuenta al evento completo; todos sus destinos, la publicación manual y los reintentos normales conservan esa cuenta. Si una corrida automática encuentra eventos asignados a A y B, procesa solo los de una cuenta y deja los demás para los siguientes ticks. La asignación se persiste en `publications.account_id` y también se conserva al duplicar un evento. El reintento especial de propagación de lotes fallidos mantiene su comportamiento: usa la cuenta alternativa.
 
 **La app NO inicia sesión en Facebook.** El login (usuario, contraseña, 2FA, captcha) lo hace el usuario a mano una vez por cuenta; automatizarlo viola los términos de Facebook y es lo que dispara bloqueos. Lo que la app sí hace:
 
@@ -1159,7 +1155,7 @@ Estos son los de `DEFAULT_AGENDA` en `backend/lib/groupPublisher.js`, y son **ot
 | `gap_max_min` | `5` | Máximo del rango (solo en modo `rango`); nunca menor que `min_gap_min`. Se edita en Ajustes > Tiempos |
 | `max_per_hour` | `12` | Tope duro por hora |
 | `grupos_por_post` | `9` | Cuántos grupos se tildan por publicación (el "lote") |
-| `dedupe_hours` | `6` | No repetir el mismo texto en el mismo grupo antes de esto (`0` = no) |
+| `dedupe_hours` | `6` | Ventana anti-duplicados; Ajustes permite ingresarla en horas o minutos (`0` = desactivada) |
 | `breaker_failures` | `3` | Fallos **consecutivos** que pausan el disparador |
 | `breaker_cooldown_min` | `60` | Cuánto dura esa pausa |
 
@@ -1305,7 +1301,7 @@ El resultado de cada corrida incluye un flag que dice por qué falló:
 | `gap_modo` | `fijo` | `fijo` = siempre `min_gap_min`; `rango` = valor aleatorio entre min y max |
 | `max_per_hour` | `12` | Tope duro por hora |
 | `grupos_por_post` | `9` | Cuántos grupos se tildan por publicación (el "lote") |
-| `dedupe_hours` | `6` | No repetir el mismo texto en el mismo grupo antes de esto |
+| `dedupe_hours` | `6` | Ventana para no repetir texto; se puede configurar en horas o minutos desde Ajustes |
 | `breaker_failures` | `3` | Fallos consecutivos que pausan el disparador |
 | `breaker_cooldown_min` | `60` | Cuánto dura esa pausa |
 
@@ -1502,7 +1498,7 @@ Actualiza el valor de 1 USD en moneda nacional (MN). Se refleja en dashboard, ve
 ```
 Panel → Exportaciones → Imágenes
 ```
-Elige plantilla, colores y textos. Genera fondos con IA si lo deseás. Descarga individual o masiva (ZIP).
+Selecciona los productos que quieras (ninguno viene marcado inicialmente), revisa la vista previa y descarga imágenes individuales o un ZIP. El diseño Gestores y su fondo son fijos; puedes configurar los teléfonos de contacto.
 
 ### 5. Generar reportes PDF
 ```
@@ -1565,13 +1561,8 @@ Edita las variables CSS en `frontend/css/main.css`:
 ### Logo
 El logo SVG está en `frontend/index.html` dentro del sidebar y se usa en el generador de imágenes. Puedes reemplazar el SVG o modificar `drawLogo()` en `frontend/js/utils/imageGenerator.js`.
 
-### Template de imágenes
-Edita `frontend/js/utils/imageGenerator.js` para cambiar:
-- Dimensiones (const `CANVAS_SIZE`)
-- Colores, fuentes, tamaños
-- Texto del CTA
-- Posición de los elementos
-- Agregar nuevas plantillas (objeto `TEMPLATE_DRAWERS`)
+### Plantilla de imágenes
+La sección de imágenes usa exclusivamente la plantilla Gestores, definida en `frontend/js/utils/imageGenerator.js`. El logo y fondo geométrico son fijos; el único dato de contacto configurable desde el panel son los teléfonos de WhatsApp.
 
 ### Plantilla de publicaciones
 En **Configuración** del panel puedes definir una plantilla de texto con placeholders:
@@ -1590,10 +1581,8 @@ En **Configuración** del panel puedes definir una plantilla de texto con placeh
 
 - [x] CRUD completo de productos, proveedores, ventas y categorías
 - [x] Cálculo automático de comisiones
-- [x] Generación de imágenes promocionales 1080x1080 (Canvas API)
-- [x] 5 plantillas de imágenes (Clásica, Moderna, Minimal, Oferta, Postal DM)
-- [x] Fondo con IA gratuito (Pollinations)
-- [x] 6 colores de acento configurables
+- [x] Generación de imágenes promocionales 1080x1440 (3:4, Canvas API)
+- [x] Plantilla Gestores de imágenes promocionales 1080x1440 (3:4)
 - [x] Subida de imágenes al servidor con conversión automática a WebP
 - [x] Gestión de múltiples imágenes por producto con drag-and-drop
 - [x] Generación de catálogo web estático para GitHub Pages

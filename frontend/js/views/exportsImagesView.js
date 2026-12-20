@@ -1,6 +1,6 @@
 import { api } from '../db/api.js';
 import { showToast } from '../core/app.js';
-import { generateProductImage, canvasToBlob, downloadCanvas, slugify, TEMPLATES, ACCENT_COLORS } from '../utils/imageGenerator.js';
+import { generateProductImage, canvasToBlob, downloadCanvas, slugify } from '../utils/imageGenerator.js';
 import { buildAdvertisingPrompt } from '../utils/advertisingPrompt.js';
 import { debounce } from '../utils/utils.js';
 
@@ -13,21 +13,26 @@ function escAttr(str) {
 }
 
 const STORAGE_KEY = 'danimarvis_images_config';
-const AI_BACKGROUND_PROMPT_KEY = 'danimarvis_images_prompt';
 const GENERATED_FOLDER_KEY = 'danimarvis_images_generated_folder';
 
 function loadConfig() {
+  const defaults = {
+    template: 'gestores',
+    whatsappPhones: '+53 53760493 / +53 54115666',
+  };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) {
+      const savedConfig = JSON.parse(saved);
+      return {
+        ...defaults,
+        whatsappPhones: typeof savedConfig.whatsappPhones === 'string'
+          ? savedConfig.whatsappPhones
+          : defaults.whatsappPhones,
+      };
+    }
   } catch {}
-  return {
-    template: 'clasica',
-    whatsappText: 'CONSÚLTANOS POR WHATSAPP',
-    whatsappPhones: '+53 53760493 / +53 54115666',
-    showLogo: true,
-    accentColor: '#c9847a',
-  };
+  return defaults;
 }
 
 function saveConfig(config) {
@@ -54,16 +59,12 @@ export async function renderImages(container, onDone) {
 
 function renderForm(container, products, providers, onDone) {
   const config = loadConfig();
-  const selectedIds = new Set(products.map(p => p.id));
+  const selectedIds = new Set();
   let filterQ = '';
   let filterCat = '';
   let filterProvider = '';
   let filterVisible = '';
-  let previewProductId = products[0]?.id || '';
-  let aiEnabled = !!localStorage.getItem('ai_bg');
-  let aiBg = localStorage.getItem('ai_bg') || '';
-  let aiPrompt = localStorage.getItem(AI_BACKGROUND_PROMPT_KEY) || '';
-  let aiBusy = false;
+  let previewProductId = '';
   let generatedFolder = localStorage.getItem(GENERATED_FOLDER_KEY) || 'D:\\Proyectos\\DaniMarvisStore\\generadas';
   let previewCounter = 0;
 
@@ -85,7 +86,7 @@ function renderForm(container, products, providers, onDone) {
   }
 
   function getPreviewProduct() {
-    return products.find(p => p.id === previewProductId) || getSelected()[0] || products[0] || null;
+    return getSelected().find(p => p.id === previewProductId) || getSelected()[0] || null;
   }
 
   function updateSummary() {
@@ -154,11 +155,7 @@ function renderForm(container, products, providers, onDone) {
   function currentOptions() {
     return {
       template: config.template,
-      whatsappText: config.whatsappText,
       whatsappPhones: config.whatsappPhones,
-      showLogo: config.showLogo,
-      accentColor: config.accentColor,
-      backgroundImage: aiEnabled ? aiBg : '',
     };
   }
 
@@ -186,36 +183,6 @@ function renderForm(container, products, providers, onDone) {
     }
   }, 250);
 
-  function refreshAiFieldsVisibility() {
-    const fields = document.getElementById('img-ai-fields');
-    if (fields) fields.style.display = aiEnabled ? '' : 'none';
-    const remove = document.getElementById('img-ai-remove');
-    if (remove) remove.style.display = aiEnabled && aiBg ? '' : 'none';
-  }
-
-  function renderAiThumb() {
-    const box = document.getElementById('img-ai-thumb');
-    if (!box) return;
-    if (aiBg) {
-      box.innerHTML = `
-        <div style="display:flex;align-items:center;gap:10px">
-          <img src="${aiBg}" alt="Fondo IA" style="width:64px;height:64px;border-radius:8px;object-fit:cover;border:1px solid var(--border)" />
-          <button type="button" class="btn btn--sm btn--ghost" id="img-ai-remove" style="color:var(--error)">Quitar fondo</button>
-        </div>
-      `;
-      document.getElementById('img-ai-remove').addEventListener('click', () => {
-        aiBg = '';
-        localStorage.removeItem('ai_bg');
-        refreshAiFieldsVisibility();
-        renderAiThumb();
-        refreshPreview();
-        showToast('Fondo IA eliminado');
-      });
-    } else {
-      box.innerHTML = '';
-    }
-  }
-
   container.innerHTML = `
     <div style="padding:16px">
       <div style="display:grid;grid-template-columns:1fr 340px;gap:12px;align-items:start">
@@ -240,7 +207,7 @@ function renderForm(container, products, providers, onDone) {
               </select>
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border)">
-              <input type="checkbox" id="img-select-all" checked />
+              <input type="checkbox" id="img-select-all" />
               <label for="img-select-all" style="font-size:.85rem;font-weight:500" id="img-select-all-label">
                 Seleccionar todos (${products.length} productos)
               </label>
@@ -252,67 +219,20 @@ function renderForm(container, products, providers, onDone) {
           </div>
 
           <div class="card" style="padding:20px">
-            <h3 style="margin:0 0 12px;font-size:1rem">Plantilla</h3>
-            <div id="img-template-list" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:20px">
-              ${TEMPLATES.map(t => `
-                <label style="cursor:pointer">
-                  <input type="radio" name="img-template" value="${t.id}" ${config.template === t.id ? 'checked' : ''} style="display:none" />
-                  <div class="card" id="img-tpl-${t.id}" style="padding:14px;text-align:center;border:2px solid ${config.template === t.id ? 'var(--rose)' : 'var(--border)'}">
-                    <div style="height:44px;border-radius:6px;margin-bottom:8px;background:${t.id === 'moderna' ? 'linear-gradient(135deg,#221815,#3a2b26)' : t.id === 'oferta' ? 'linear-gradient(135deg,#fef3f1,#e8b4ad)' : t.id === 'minimal' ? '#ffffff' : 'linear-gradient(135deg,#ffffff,#faf8f6)'};border:1px solid var(--border)"></div>
-                    <div style="font-size:.85rem;font-weight:600">${t.name}</div>
-                    <div style="font-size:.72rem;color:var(--text-muted)">${t.description}</div>
-                  </div>
-                </label>
-              `).join('')}
+            <h3 style="margin:0 0 12px;font-size:1rem">Plantilla activa</h3>
+            <div class="card" style="padding:14px;text-align:center;border:2px solid var(--rose);margin-bottom:20px">
+              <div style="height:44px;border-radius:6px;margin-bottom:8px;background:#f4f3f1;border:1px solid var(--border)"></div>
+              <div style="font-size:.85rem;font-weight:600">Gestores</div>
+              <div style="font-size:.72rem;color:var(--text-muted)">Diseño oficial con producto, envío y garantía</div>
             </div>
 
-            <h3 style="margin:0 0 12px;font-size:1rem">Personalizar</h3>
+            <h3 style="margin:0 0 12px;font-size:1rem">Contacto</h3>
             <div style="display:flex;flex-direction:column;gap:12px">
-              <div>
-                <label style="font-size:.82rem;color:var(--text-secondary);display:block;margin-bottom:4px">Botón CTA (WhatsApp)</label>
-                <input type="text" id="img-whatsapp" class="form-control" value="${escHtml(config.whatsappText)}" />
-              </div>
               <div>
                 <label style="font-size:.82rem;color:var(--text-secondary);display:block;margin-bottom:4px">Números de contacto (WhatsApp)</label>
                 <input type="text" id="img-whatsapp-phones" class="form-control" value="${escHtml(config.whatsappPhones)}" />
               </div>
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.85rem">
-                <input type="checkbox" id="img-logo" ${config.showLogo ? 'checked' : ''} /> Mostrar logo de la tienda
-              </label>
-              <div>
-                <label style="font-size:.82rem;color:var(--text-secondary);display:block;margin-bottom:6px">Color de acento</label>
-                <div id="img-accent-options" style="display:flex;gap:8px">
-                  ${ACCENT_COLORS.map(c => `
-                    <label style="cursor:pointer" title="${c.name}">
-                      <input type="radio" name="img-accent" value="${c.value}" ${config.accentColor === c.value ? 'checked' : ''} style="display:none" />
-                      <span data-value="${c.value}" style="display:inline-block;width:32px;height:32px;border-radius:50%;background:${c.value};border:3px solid ${config.accentColor === c.value ? 'var(--text)' : 'transparent'};box-sizing:border-box"></span>
-                    </label>
-                  `).join('')}
-                </div>
-              </div>
             </div>
-          </div>
-
-          <div class="card" style="padding:20px">
-            <h3 style="margin:0 0 4px;font-size:1rem">Fondo IA (gratis)</h3>
-            <p style="margin:0 0 12px;font-size:.78rem;color:var(--text-secondary)">
-              Generá un fondo creativo con IA gratuita (Pollinations). Sin token ni cuenta. El texto y el producto se dibujan encima.
-            </p>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.85rem;margin-bottom:12px">
-              <input type="checkbox" id="img-ai-enabled" ${aiEnabled ? 'checked' : ''} /> Usar fondo generado por IA
-            </label>
-            <div id="img-ai-fields" style="display:${aiEnabled ? '' : 'none'};flex-direction:column;gap:10px">
-              <div>
-                <label style="font-size:.82rem;color:var(--text-secondary);display:block;margin-bottom:4px">Prompt (qué querés ver de fondo)</label>
-                <textarea id="img-ai-prompt" class="form-control" rows="2" placeholder="Ej: fondo de estudio minimalista, tonos pastel, luz suave, sin texto">${escHtml(aiPrompt)}</textarea>
-                <small style="color:var(--text-muted);font-size:.72rem">La primera generación puede tardar hasta ~60 segundos</small>
-              </div>
-              <div style="display:flex;align-items:center;gap:10px">
-                <button type="button" class="btn btn--primary" id="img-ai-generate">Generar fondo</button>
-                <span id="img-ai-status" style="font-size:.78rem;color:var(--text-muted)"></span>
-              </div>
-            </div>
-            <div id="img-ai-thumb" style="margin-top:12px"></div>
           </div>
 
           <div class="card" style="padding:20px">
@@ -338,7 +258,7 @@ function renderForm(container, products, providers, onDone) {
             <h3 style="margin:0 0 10px;font-size:1rem">Vista previa</h3>
             <select id="img-preview-product" class="form-control form-control--small" style="margin-bottom:10px"></select>
             <img id="img-preview" src="" alt="Vista previa" style="width:100%;border-radius:8px;border:1px solid var(--border);background:var(--bg)" />
-            <div style="text-align:center;font-size:.72rem;color:var(--text-muted);margin-top:6px">1080 × 1080 px · PNG</div>
+            <div style="text-align:center;font-size:.72rem;color:var(--text-muted);margin-top:6px">1080 × 1440 px · PNG · 3:4</div>
           </div>
 
           <div class="card" style="padding:16px">
@@ -363,7 +283,6 @@ function renderForm(container, products, providers, onDone) {
 
   renderProductList();
   renderPreviewProductSelect();
-  renderAiThumb();
   refreshPreview();
 
   const debouncedSearch = debounce(() => {
@@ -440,81 +359,13 @@ function renderForm(container, products, providers, onDone) {
     refreshPreview();
   });
 
-  document.getElementById('img-template-list').addEventListener('change', (e) => {
-    if (e.target.name !== 'img-template') return;
-    config.template = e.target.value;
-    container.querySelectorAll('[id^="img-tpl-"]').forEach(el => { el.style.borderColor = 'var(--border)'; });
-    document.getElementById(`img-tpl-${config.template}`).style.borderColor = 'var(--rose)';
-    saveConfig(config);
-    refreshPreview();
-  });
-
-  const saveAndRefresh = (e) => {
-    config.whatsappText = document.getElementById('img-whatsapp').value;
+  const saveAndRefresh = () => {
     config.whatsappPhones = document.getElementById('img-whatsapp-phones').value;
-    config.showLogo = document.getElementById('img-logo').checked;
     saveConfig(config);
     refreshPreview();
   };
 
-  document.getElementById('img-whatsapp').addEventListener('input', debounce(saveAndRefresh, 300));
   document.getElementById('img-whatsapp-phones').addEventListener('input', debounce(saveAndRefresh, 300));
-  document.getElementById('img-logo').addEventListener('change', saveAndRefresh);
-
-  document.getElementById('img-accent-options').addEventListener('change', (e) => {
-    if (e.target.name !== 'img-accent') return;
-    config.accentColor = e.target.value;
-    document.querySelectorAll('#img-accent-options span[data-value]').forEach(el => {
-      el.style.borderColor = el.dataset.value === config.accentColor ? 'var(--text)' : 'transparent';
-    });
-    saveConfig(config);
-    refreshPreview();
-  });
-
-  // ── IA ────────────────────────────────────────────────────────
-
-  document.getElementById('img-ai-enabled').addEventListener('change', (e) => {
-    aiEnabled = e.target.checked;
-    if (!aiEnabled) {
-      aiBg = '';
-      localStorage.removeItem('ai_bg');
-    }
-    refreshAiFieldsVisibility();
-    renderAiThumb();
-    refreshPreview();
-  });
-
-  document.getElementById('img-ai-generate').addEventListener('click', async () => {
-    if (aiBusy) return;
-    const prompt = document.getElementById('img-ai-prompt').value.trim();
-    const status = document.getElementById('img-ai-status');
-    const btn = document.getElementById('img-ai-generate');
-
-    if (!prompt) { showToast('Escribí un prompt para el fondo', 'error'); return; }
-
-    aiPrompt = prompt;
-    localStorage.setItem(AI_BACKGROUND_PROMPT_KEY, prompt);
-
-    aiBusy = true;
-    btn.disabled = true;
-    status.textContent = 'Generando fondo (puede tardar hasta ~60 s)...';
-
-    try {
-      const data = await api.generateImage({ prompt });
-      aiBg = data.dataUrl;
-      localStorage.setItem('ai_bg', aiBg);
-      renderAiThumb();
-      refreshPreview();
-      status.textContent = 'Fondo generado ✓';
-      showToast('Fondo IA generado', 'success');
-    } catch (err) {
-      status.textContent = '';
-      showToast(err.message, 'error');
-    } finally {
-      aiBusy = false;
-      btn.disabled = false;
-    }
-  });
 
   // ── Importación de imágenes publicitarias ─────────────────────
 
@@ -551,11 +402,7 @@ function renderForm(container, products, providers, onDone) {
         style: config.template,
         kind: 'images',
         fields: JSON.stringify({
-          whatsappText: config.whatsappText,
           whatsappPhones: config.whatsappPhones,
-          showLogo: config.showLogo,
-          accentColor: config.accentColor,
-          ai: !!aiEnabled,
         }),
         product_ids: products.map(p => p.id),
         product_count: products.length,

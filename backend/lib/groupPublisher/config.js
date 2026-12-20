@@ -46,7 +46,7 @@ export const DEFAULT_AGENDA = {
   // gap_max_min: máximo del rango (solo en modo 'rango'). Sin valor guardado es igual a
   // min_gap_min, y nunca queda por debajo de él (ver getAgendaConfig).
   max_per_hour: 12,    // tope duro por hora, por si el gap se afloja
-  dedupe_hours: 6,     // no repetir el mismo texto en el mismo grupo antes de esto (0 = no)
+  dedupe_hours: 6,     // ventana en horas; acepta fracciones para configurar minutos (0 = no)
   breaker_failures: 3, // fallos seguidos que pausan el disparador
   breaker_cooldown_min: 60,
   // Solo se reintentan fallos transitorios reconocidos (red/timeout).

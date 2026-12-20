@@ -62,7 +62,7 @@ export function setCuentaActiva(id) {
   return cuentaActivaId;
 }
 
-/** `cuentas.modo` guardado en Ajustes: 'alternado' | 'A' | 'B'. */
+/** `cuentas.modo` guardado en Ajustes. */
 export function getCuentasConfig() {
   try {
     const db = getDB();
@@ -73,6 +73,23 @@ export function getCuentasConfig() {
     // base no inicializada todavía, o sin settings: la config vive en el entorno
     return {};
   }
+}
+
+/** Resuelve la cuenta para una publicación según la configuración vigente. */
+export function getPublicationAccountId(assignedAccountId = null, accountSettings = null) {
+  const cuentas = accountSettings && typeof accountSettings === 'object'
+    ? accountSettings
+    : getCuentasConfig();
+  const modo = String(cuentas.modo || 'alternado').toLowerCase();
+
+  if (modo === 'a' || modo === 'b') return modo.toUpperCase();
+  if (modo !== 'por_publicacion') return null;
+
+  const asignada = String(assignedAccountId || '').toUpperCase();
+  if (ACCOUNT_IDS.includes(asignada)) return asignada;
+
+  const predeterminada = String(cuentas.cuenta_default || 'A').toUpperCase();
+  return predeterminada === 'B' ? 'B' : 'A';
 }
 
 /**

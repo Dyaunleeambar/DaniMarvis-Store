@@ -14,6 +14,16 @@ import { getCurrentRun, getLastResult, isRunning, pickForRun, resolveGroupUrl, s
 // llamaba desde las rutas, o sea que publicar era 100% manual.
 const SCHEDULER_INTERVAL_MS = 5 * 60 * 1000;
 
+function etiquetaVentanaDuplicados(horas) {
+  const minutos = Math.max(0, Math.round(Number(horas) * 60));
+  const partes = [];
+  const horasCompletas = Math.floor(minutos / 60);
+  const minutosRestantes = minutos % 60;
+  if (horasCompletas) partes.push(`${horasCompletas} h`);
+  if (minutosRestantes) partes.push(`${minutosRestantes} min`);
+  return partes.join(' ') || '0 min';
+}
+
 /** Intervalo efectivo del tick, leído de la config (cae al default si no se puede leer). */
 function schedulerIntervalMs() {
   try {
@@ -229,7 +239,7 @@ function dueAgendaItems(nowMs = Date.now()) {
   const rows = db.prepare(`
     SELECT pq.id, pq.publication_id, pq.group_name, pq.group_url, pq.scheduled_at,
            p.publish_text, COALESCE(pq.images, p.images) AS images,
-           p.product_name, pd.price AS product_price
+           p.product_name, p.account_id, pd.price AS product_price
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
     LEFT JOIN products pd ON pd.id = p.product_id
@@ -408,7 +418,7 @@ export function runAgendaTick() {
   // duplicados para el siguiente, y en 15 minutos se acumulaban 4.
   const dup = marcarDuplicados(publicables, cfg);
   if (dup.omitidos) {
-    console.log(`[agenda] ${dup.omitidos} destino(s) repetidos apartados (mismo texto en el mismo grupo hace menos de ${cfg.dedupe_hours} h)`);
+    console.log(`[agenda] ${dup.omitidos} destino(s) repetidos apartados (mismo texto en el mismo grupo hace menos de ${etiquetaVentanaDuplicados(cfg.dedupe_hours)})`);
   }
   const trasDup = dup.ids.length ? publicables.filter(c => !dup.ids.includes(c.id)) : publicables;
   if (trasDup.length === 0) {

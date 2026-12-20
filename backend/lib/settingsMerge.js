@@ -137,11 +137,14 @@ export function mergePublishConfig(existing = {}, incoming = {}) {
         cuentas[id] = { ...(actualCuentas[id] || {}), ...nuevoCuentas[id] };
       }
     }
-    // `modo` y `ultima` son controladores de rotación, no campos por formulario:
-    // sólo se guardan si llegan como string válido, para no materializar claves
-    // basura que después getAccountConfig no podría leer.
-    for (const clave of ['modo', 'ultima']) {
-      if (typeof nuevoCuentas[clave] === 'string' && nuevoCuentas[clave]) cuentas[clave] = nuevoCuentas[clave];
+    // Los controladores de cuenta son campos escalares, no perfiles A/B.
+    const modosValidos = ['alternado', 'A', 'B', 'por_publicacion'];
+    if (modosValidos.includes(nuevoCuentas.modo)) cuentas.modo = nuevoCuentas.modo;
+    if (typeof nuevoCuentas.ultima === 'string' && nuevoCuentas.ultima) {
+      cuentas.ultima = nuevoCuentas.ultima;
+    }
+    if (['A', 'B'].includes(nuevoCuentas.cuenta_default)) {
+      cuentas.cuenta_default = nuevoCuentas.cuenta_default;
     }
     salida.cuentas = cuentas;
   }

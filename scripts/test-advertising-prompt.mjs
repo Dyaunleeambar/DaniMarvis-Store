@@ -29,23 +29,28 @@ const prompt = buildAdvertisingPrompt(product, {
   whatsappPhones: '+53 53760493 / +53 54115666',
 });
 
-assert.match(prompt, /Nombre del producto: Lavadora Automática Estelectric 9KG/);
-assert.doesNotMatch(prompt, /Nombre del producto:.*\(MM\)/);
-assert.match(prompt, /Código del proveedor: MM/);
+assert.match(prompt, /Producto: Lavadora Automática Estelectric 9KG/);
+assert.doesNotMatch(prompt, /Producto:.*\(MM\)/);
+assert.match(prompt, /Código proveedor: MM/);
 assert.match(prompt, /Marca: Estelectric/);
 assert.match(prompt, /- Tipo: Lavadora automática de carga frontal/);
 assert.match(prompt, /- Motor Inverter/);
-assert.match(prompt, /los siete primeros datos de la lista de características proporcionada/);
-assert.match(prompt, /columna exclusiva a la izquierda del producto, claramente separada de su silueta/);
-assert.match(prompt, /Reduce cada bullet a la expresión más breve que conserve su sentido/);
-assert.match(prompt, /Precio: \$350 USD/);
+assert.match(prompt, /7 primeros bullets, en orden/);
+assert.match(prompt, /columna izquierda bajo el título/);
+assert.match(prompt, /Resume cada uno al mínimo legible sin perder sentido/);
+assert.doesNotMatch(prompt, /Categoría:/);
+assert.match(prompt, /Precio exacto: \$350 USD/);
 assert.match(prompt, /Garantía de 2 meses/);
 assert.match(prompt, /Envío Gratis a Matanzas, Cienfuegos y Villa Clara/);
 assert.doesNotMatch(prompt, /Comprar por WhatsApp|CONSÚLTANOS POR WHATSAPP/i);
-assert.match(prompt, /Condición: Producto Nuevo/);
-assert.match(prompt, /precio a la izquierda y, en la misma línea horizontal, a la derecha el icono lineal blanco de WhatsApp/);
-assert.match(prompt, /No incluyas texto de CTA, frases de compra, eslóganes ni texto entre el precio y el contacto/);
-assert.match(prompt, /la segunda línea del footer coloca módulos compactos con garantía, envío confirmado y el texto exacto "Producto Nuevo"/);
+assert.match(prompt, /Producto Nuevo\./);
+assert.match(prompt, /precio exacto aparece UNA SOLA VEZ en toda la imagen, únicamente en la primera línea del footer/);
+assert.match(prompt, /Footer inferior con EXACTAMENTE 2 líneas horizontales/);
+assert.match(prompt, /Línea 1: solo el precio, grande y dorado, a la izquierda; a la derecha, en la misma línea, icono blanco de WhatsApp/);
+assert.match(prompt, /Línea 2: solo garantía, envío confirmado y “Producto Nuevo”/);
+assert.doesNotMatch(prompt, /centrada entre título y precio/);
+assert.equal((prompt.match(/\$350 USD/g) || []).length, 1, 'el precio literal solo se incluye una vez en los datos del prompt');
+assert.match(prompt, /Sin rótulos del bloque de datos, CTA escrito, frases de compra, eslóganes/);
 
 assert.match(buildAdvertisingPrompt({ ...product, warranty: '' }), /Garantía de Calidad/);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'No tiene' }), /Garantía de Calidad/);
@@ -53,9 +58,9 @@ assert.match(buildAdvertisingPrompt({ ...product, warranty: 'No tiene garantía'
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'No tien' }), /Garantía de Calidad/);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'Garantía de 15 días' }), /Garantía de 15 días/);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: '2 meses', provider_name: 'Proveedor sin zona' }), /no incluir información de envío ni inventar destinos/);
-assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric (Doble Tina)' }), /Nombre del producto: Lavadora Estelectric \(Doble Tina\)/);
-assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric' }), /no inventar ni reservar espacio para uno/);
-assert.match(buildAdvertisingPrompt({ ...product, status: 'active', availability_status: 'available', stock: 3 }), /Condición: Producto Nuevo/);
+assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric (Doble Tina)' }), /Producto: Lavadora Estelectric \(Doble Tina\)/);
+assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric' }), /Sin código: no reservar espacio/);
+assert.match(buildAdvertisingPrompt({ ...product, status: 'active', availability_status: 'available', stock: 3 }), /Producto Nuevo\./);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'Garantía: 15 días' }), /Garantía de 15 días/);
 assert.match(buildAdvertisingPrompt(product, { whatsappPhones: '' }), /\+53 53760493/);
 const sanitizedContacts = buildAdvertisingPrompt(product, { whatsappPhones: 'Comprar por WhatsApp / +53 53760493 / +53 54115666' });
@@ -69,10 +74,11 @@ const sevenFeaturesPrompt = buildAdvertisingPrompt({
   ...product,
   description: `Características esenciales:\n${featureList}`,
 });
-const featureBlock = sevenFeaturesPrompt.match(/Características:\n([\s\S]*?)\nPrecio:/)?.[1] || '';
+const featureBlock = sevenFeaturesPrompt.match(/Características \(solo los 7 primeros bullets, en orden\):\n([\s\S]*?)\nPrecio exacto:/)?.[1] || '';
 assert.equal((featureBlock.match(/^- /gm) || []).length, 7);
 assert.match(featureBlock, /Característica 7/);
 assert.doesNotMatch(featureBlock, /Característica [89]/);
+assert.ok(prompt.length < 3000, `El prompt de ejemplo debe mantenerse compacto (${prompt.length} caracteres)`);
 
 const wrappedFeaturePrompt = buildAdvertisingPrompt({
   ...product,

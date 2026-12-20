@@ -7,7 +7,9 @@ import { v4 as uuid } from 'uuid';
 import { getDB } from '../../db/database.js';
 import { resolveLocalUpload } from '../imageUtils.js';
 import { ensureDebugChrome } from '../chromeLauncher.js';
-import { getAccountConfig, getCuentasConfig, getUploadsDir, setCuentaActiva } from '../accountConfig.js';
+import {
+  getAccountConfig, getCuentasConfig, getPublicationAccountId, getUploadsDir, setCuentaActiva,
+} from '../accountConfig.js';
 import { claimTurn, commitLote, getLote, releaseTurn } from '../coordination.js';
 import { isoLocal, localNow, toIsoUtc } from './util.js';
 import { getAgendaConfig, getAutopublishConfig, getMasterConfig } from './config.js';
@@ -121,7 +123,7 @@ function dueCandidates({ ignoreSchedule = false } = {}) {
   return db.prepare(`
     SELECT pq.id, pq.publication_id, pq.group_name, pq.group_url, pq.variant_text,
            pq.scheduled_at, p.publish_text, COALESCE(pq.images, p.images) AS images,
-           p.publication_date,
+           p.publication_date, p.account_id,
            -- fillTemplateText() lee product_name/price del objeto que le llega.
            -- Sin esto, {NOMBRE} salía vacío y {PRECIO} en $0 para todos los
            -- ítems, tuvieran o no publicación asociada. Ojo: publications NO
@@ -138,9 +140,11 @@ function dueCandidates({ ignoreSchedule = false } = {}) {
   `).all(ignoreSchedule ? 1 : 0, now);
 }
 
-export function pickForRun(cfg, { auto, force }) {
+export function pickForRun(cfg, { auto, force, accountId = null, accountSettings = null }) {
   const now = Date.now();
-  const candidates = dueCandidates().filter(c => resolveGroupUrl(c));
+  const candidates = dueCandidates()
+    .filter(c => resolveGroupUrl(c))
+    .filter(c => !accountId || getPublicationAccountId(c.account_id, accountSettings) === accountId);
   const rows = [];
   const todayCount = countPublishedToday();
 
@@ -330,7 +334,10 @@ function elegirCuenta() {
  * startGroupPublish(), que devuelve de inmediato. Va dejando el avance en
  * currentRun para que groupPublishStatus() lo sirva por polling.
  */
-async function runGroupPublish({ runId = null, auto = false, force = false, ids = [], mode = null, debug = false, runNow = false, origen = 'manual' } = {}) {
+async function runGroupPublish({
+  runId = null, auto = false, force = false, ids = [], mode = null, debug = false,
+  runNow = false, origen = 'manual', accountOverride = null,
+} = {}) {
   const cfg = getAutopublishConfig();
   // El lote va en el reloj de agenda, no en el worker con límites. `grupos_por_post`
   // y `lote_desde` son del disparador por fecha; usarlos del autopublish daba
@@ -338,9 +345,19 @@ async function runGroupPublish({ runId = null, auto = false, force = false, ids 
   const agendaCfg = getAgendaConfig();
   const effectiveMode = mode || cfg.mode;
   const startedAt = toIsoUtc(new Date()).slice(0, 19);
+  const accountSettings = getCuentasConfig();
+  const perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
+  const accountSeed = (ids && ids.length)
+    ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id) && resolveGroupUrl(c))
+    : dueCandidates().filter(c => resolveGroupUrl(c));
+  const override = String(accountOverride || '').toUpperCase();
+  const cuenta = ['A', 'B'].includes(override)
+    ? override
+    : perPublication
+      ? getPublicationAccountId(accountSeed[0]?.account_id, accountSettings) || 'A'
+      : elegirCuenta();
   // Cuenta que va a publicar esta corrida: fija el suyo ANTES de cualquier uso
   // para que spawnPoster, chromeLauncher y /api/status hablen todos de la misma.
-  const cuenta = elegirCuenta();
   ultimaCuenta = cuenta;
   setCuentaActiva(cuenta);
   const acc = getAccountConfig(cuenta);
@@ -388,9 +405,13 @@ async function runGroupPublish({ runId = null, auto = false, force = false, ids 
     if (chrome.profile) currentRun.account_profile_check = chrome.profile;
 
     currentRun.phase = 'picking';
-    const items = (ids && ids.length)
+    const accountFilter = perPublication && !['A', 'B'].includes(override) ? cuenta : null;
+    const candidates = (ids && ids.length)
       ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id))
-      : pickForRun(cfg, { auto, force });
+      : null;
+    const items = candidates
+      ? candidates.filter(c => !accountFilter || getPublicationAccountId(c.account_id, accountSettings) === accountFilter)
+      : pickForRun(cfg, { auto, force, accountId: accountFilter, accountSettings });
 
     if (items.length === 0) {
       const r = { ok: true, processed: 0, message: 'No hay publicaciones vencidas para publicar ahora.', reason: !auto ? 'na' : (withinHoursWindow(cfg) ? 'fuera de franja o sin vencidas' : 'fuera de franja horaria'), started: startedAt };
@@ -608,7 +629,10 @@ export function logFinCorrida(r, estado = null) {
  * entre posts eso son minutos, y api.js no tiene timeout, así que el botón
  * quedaba en "Corriendo..." sin que nadie supiera si colgó o estaba trabajando.
  */
-export function startGroupPublish({ auto, force = false, ids = [], mode = null, debug = false, runNow = false, origen = null } = {}) {
+export function startGroupPublish({
+  auto, force = false, ids = [], mode = null, debug = false, runNow = false,
+  origen = null, accountOverride = null,
+} = {}) {
   // Interruptor maestro: llave general de todo el publicador. Si está apagado
   // no arranca NADA, ni lo automático ni un clic en "Publicar ahora": esa es la
   // gracia del interruptor (decidir periodos en que el sistema no funciona).
@@ -652,7 +676,9 @@ export function startGroupPublish({ auto, force = false, ids = [], mode = null, 
     + ` modo=${mode || cfg.mode} destinos=${ids.length || 'todos'} ${force ? 'forzado' : ''}${runNow ? ' runNow' : ''}`);
 
   // fire-and-forget: los errores ya quedan en lastResult/currentRun
-  runGroupPublish({ auto: isAuto, force, ids, mode, debug, runId, runNow, origen: quien }).catch((err) => {
+  runGroupPublish({
+    auto: isAuto, force, ids, mode, debug, runId, runNow, origen: quien, accountOverride,
+  }).catch((err) => {
     console.error('[publish] corrida falló:', err);
     lastResult = { ok: false, error: err.message.slice(0, 300), started };
     if (currentRun && currentRun.runId === runId) {
@@ -671,7 +697,7 @@ export function startGroupPublish({ auto, force = false, ids = [], mode = null, 
  *
  * Solo aplica cuando:
  *  - `agenda.lote_retry` está habilitado (opt-in en Ajustes)
- *  - Modo de cuentas es 'alternado' (A+B)
+ *  - Modo de cuentas es 'alternado' o 'por_publicacion'
  *  - Hay publicaciones publicadas hoy con lote fallido ('sin-boton' o 'sin-grupos' en notas)
  *  - Ha pasado al menos 1 hora sin actividad de publicación (día considerado terminado)
  *  - No hay breaker activo ni se excede el tope por hora
@@ -687,9 +713,9 @@ export async function retryLotesFallidosDelDia() {
   }
 
   const cuentaCfg = getCuentasConfig();
-  const modo = String(cuentaCfg.modo || 'alternado').toUpperCase();
-  if (modo !== 'ALTERNADO') {
-    return { skipped: true, reason: 'lote_retry_requiere_modo_alternado' };
+  const modo = String(cuentaCfg.modo || 'alternado').toLowerCase();
+  if (!['alternado', 'por_publicacion'].includes(modo)) {
+    return { skipped: true, reason: 'lote_retry_requiere_modo_alternado_o_por_publicacion' };
   }
 
   // Cuenta alternativa: la opuesta a la última usada. Si no hay registro, 'B'.
@@ -791,7 +817,9 @@ export async function retryLotesFallidosDelDia() {
   }
 
   // Publicar inmediatamente las nuevas filas (force:true salta gap/franja/cap)
-  const res = await startGroupPublish({ ids: nuevosIds, force: true, origen: 'lote_retry_dia' });
+  const res = await startGroupPublish({
+    ids: nuevosIds, force: true, origen: 'lote_retry_dia', accountOverride: cuentaAlt,
+  });
   return {
     procesados: fallidos.length,
     creados: nuevosIds.length,

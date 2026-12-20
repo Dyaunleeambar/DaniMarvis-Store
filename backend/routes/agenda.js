@@ -70,6 +70,7 @@ router.get('/', (req, res) => {
 
   const pubs = db.prepare(`
     SELECT p.id, p.product_id, p.product_ids, p.group_search_query, p.product_name, p.publish_text, p.images,
+           p.account_id,
            p.publication_date, p.created_at, p.sort_order
     FROM publications p
     WHERE p.publication_date >= ? AND p.publication_date < ?
@@ -130,6 +131,7 @@ router.get('/', (req, res) => {
       product_id: p.product_id,
       product_ids: parseProductIds(p.product_ids, p.product_id),
       group_search_query: p.group_search_query || '',
+      account_id: p.account_id || null,
       product_name: p.product_name,
       publish_text: p.publish_text,
       images: parseImages(p.images),

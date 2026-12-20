@@ -3,12 +3,25 @@ import { openModal, closeModal, setModalCloseGuard, showToast, confirmDialog } f
 import { formatDate, formatDateTime, formatDateInput, localInputToUtc, debounce } from '../utils/utils.js';
 import { generarVersionesPublicacion } from '../utils/publicationTextTemplates.js';
 import { findPublicationTextConflicts } from '../utils/publicationTextConflicts.js';
+import { canvasToBlob, generateProductImage, slugify } from '../utils/imageGenerator.js';
 
 function escHtml(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 function escAttr(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+function getGestoresImageOptions() {
+  const saved = localStorage.getItem('danimarvis_images_config');
+  if (!saved) return { template: 'gestores' };
+  const config = JSON.parse(saved);
+  return {
+    template: 'gestores',
+    ...(config && typeof config.whatsappPhones === 'string'
+      ? { whatsappPhones: config.whatsappPhones }
+      : {}),
+  };
 }
 
 const MAX_IMAGES = 50;
@@ -26,6 +39,7 @@ let cargando = false;
 let filtroEstado = '';
 let filtroGrupo = '';
 let listaDia = null;        // publicaciones del modal "ver día", para "Distribuir en el día"
+let cuentasPlanificador = { modo: 'alternado', cuenta_default: 'A' };
 // De qué modal de la agenda salió la última acción, para poder volver a él con los
 // datos ya recargados en vez de cerrarlo y dejar al usuario en el calendario pelado.
 // Antes cada handler hacía `closeModal(true)` y nada más: eliminar cinco publicaciones
@@ -37,6 +51,11 @@ let modalAgendaCtx = null;  // { tipo: 'detalle'|'dia', id?, fecha? }
 // vista se ve congelada hasta que el usuario navega o recarga a mano.
 let refreshTimer = null;
 const REFRESH_MS = 45000;
+
+function cuentaEvento(ev) {
+  if (cuentasPlanificador.modo !== 'por_publicacion') return null;
+  return ['A', 'B'].includes(ev?.account_id) ? ev.account_id : cuentasPlanificador.cuenta_default;
+}
 
 /**
  * Guard para modales con edición en curso. `snapshot()` devuelve el estado
@@ -163,7 +182,7 @@ async function cargar() {
 function firmaAgenda() {
   const evs = (agenda?.eventos || []).map(e => {
     const dest = (e.destinos || []).map(d => `${d.group_name || d.group_id}:${d.status}`).join(',');
-    return `${e.id}|${e.estado}|${e.fecha}|${e.hora_local}|${e.product_name || ''}|${dest}`;
+    return `${e.id}|${e.estado}|${e.fecha}|${e.hora_local}|${e.product_name || ''}|${e.account_id || ''}|${dest}`;
   }).join('\n');
   const d = agenda?.disparador || {};
   const disp = `${d.master_on}|${d.auto}|${d.due}|${agenda?.huerfanos || 0}`;
@@ -209,15 +228,30 @@ export async function render(cont) {
   container = cont;
   cont.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-secondary)">Cargando agenda...</div>';
   try {
-    const [gs, ps] = await Promise.all([
+    const [gs, ps, settingsResult] = await Promise.all([
       api.getGroups().catch(err => {
         showToast('No se pudieron cargar los grupos: ' + err.message, 'error');
         return [];
       }),
       api.getProducts(),
+      api.getSettings().then(settings => ({ settings })).catch(error => ({ error })),
     ]);
     grupos = gs;
     productos = ps;
+    if (settingsResult.error) {
+      cuentasPlanificador = { modo: 'alternado', cuenta_default: 'A' };
+      showToast('No se pudo cargar el modo de cuentas: ' + settingsResult.error.message, 'error');
+    } else {
+      let publishConfig = settingsResult.settings?.publish_config || {};
+      if (typeof publishConfig === 'string') {
+        try { publishConfig = JSON.parse(publishConfig); } catch { publishConfig = {}; }
+      }
+      const cuentas = publishConfig?.cuentas || {};
+      cuentasPlanificador = {
+        modo: ['alternado', 'A', 'B', 'por_publicacion'].includes(cuentas.modo) ? cuentas.modo : 'alternado',
+        cuenta_default: cuentas.cuenta_default === 'B' ? 'B' : 'A',
+      };
+    }
   } catch (err) {
     grupos = [];
     productos = [];
@@ -439,10 +473,11 @@ function vivosDe(e) { return e.destinos_activos ?? e.total_destinos; }
 function tarjetaEvento(e) {
   const vivos = vivosDe(e);
   const meta = vivos > 0 ? `${vivos} grupo${vivos === 1 ? '' : 's'}` : 'sin agendar';
+  const cuenta = cuentaEvento(e);
   return `<button class="agenda-ev agenda-ev--${e.estado}" onclick="event.stopPropagation();window._agendaDetalle('${e.id}')" title="${escAttr(e.product_name || 'Sin producto')} — ${escAttr(etiquetaEstado(e.estado))}">
     <div class="agenda-evtime">${e.hora_local || '—:—'}</div>
     <div class="agenda-evtxt">${escHtml(e.product_name || truncate(e.publish_text, 34))}</div>
-    <div class="agenda-evmeta">${escHtml(etiquetaEstado(e.estado))}${vivos ? ' · ' + meta : ''}</div>
+    <div class="agenda-evmeta">${escHtml(etiquetaEstado(e.estado))}${vivos ? ' · ' + meta : ''}${cuenta ? ` · Cuenta ${cuenta}` : ''}</div>
   </button>`;
 }
 
@@ -508,7 +543,10 @@ function pintarSemana() {
 }
 
 function e(ev) {
-  return escHtml((ev.hora_local || '').slice(0, 5) + ' ' + truncate(ev.product_name || ev.publish_text, 14));
+  const cuenta = cuentaEvento(ev);
+  return escHtml((ev.hora_local || '').slice(0, 5) + ' '
+    + truncate(ev.product_name || ev.publish_text, cuenta ? 10 : 14)
+    + (cuenta ? ` · ${cuenta}` : ''));
 }
 
 /**
@@ -575,6 +613,7 @@ async function detalle(id, { silencioso = false } = {}) {
       <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
         <span class="agenda-estado-badge agenda-estado-badge--${ev.estado}">${escHtml(ev.estado_label)}</span>
         <span style="font-size:.82rem;color:var(--text-secondary)">${escHtml(formatDateTime(ev.fecha))}</span>
+        ${cuentaEvento(ev) ? `<span style="font-size:.8rem;color:var(--text-muted)">· Cuenta ${cuentaEvento(ev)}</span>` : ''}
         ${vivosDe(ev) ? `<span style="font-size:.8rem;color:var(--text-muted)">· ${vivosDe(ev)} destino(s)</span>` : ''}
         ${ev.historial ? `<span style="font-size:.8rem;color:var(--text-muted)">· ${ev.historial} histórico(s)</span>` : ''}
       </div>
@@ -801,7 +840,7 @@ function verDia(fecha, { silencioso = false } = {}) {
               <button style="cursor:pointer;text-align:left;border:0;background:none;padding:0;font:inherit;color:inherit"
                 title="Ver detalle" onclick="closeModal(true);window._agendaDetalle('${e.id}')">
                 <div class="agenda-destino-nombre">${escHtml(e.hora_local || '')} · ${escHtml(e.product_name || truncate(e.publish_text, 40))}</div>
-                <div class="agenda-destino-notas">${escHtml(etiquetaEstado(e.estado))}${vivosDe(e) ? ' · ' + vivosDe(e) + ' grupo(s)' : ' · sin agendar'}</div>
+                <div class="agenda-destino-notas">${escHtml(etiquetaEstado(e.estado))}${vivosDe(e) ? ' · ' + vivosDe(e) + ' grupo(s)' : ' · sin agendar'}${cuentaEvento(e) ? ` · Cuenta ${cuentaEvento(e)}` : ''}</div>
                 <span style="font-size:.72rem;color:var(--rose);text-decoration:underline">Ver detalle →</span>
               </button>
               ${avisoConflicto}
@@ -1947,6 +1986,7 @@ window._agendaEliminar = async function (id) {
  */
 function abrirPlanificador(ev = null, fechaInicial = null) {
   const esEdicion = !!ev;
+  const cuentaInicial = ['A', 'B'].includes(ev?.account_id) ? ev.account_id : cuentasPlanificador.cuenta_default;
 
   // Las imágenes arrancan con las del evento; al guardar se copian a la cola
   // por destino, igual que siempre.
@@ -2041,10 +2081,11 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
         <div id="plan-thumbs" class="image-thumbnails">
           ${imgs.map(u => `<div class="img-thumb" data-url="${escAttr(u)}"><img src="${escAttr(u)}" alt="" /><button type="button" class="img-thumb-remove" data-url="${escAttr(u)}">&times;</button></div>`).join('')}
         </div>
-        <div class="image-input-row">
+        <div class="image-input-row" style="flex-wrap:wrap">
           <input type="text" id="plan-url" class="form-control" placeholder="https://..." />
           <button type="button" class="btn btn--secondary btn--sm" id="plan-addurl">Agregar URL</button>
           <button type="button" class="btn btn--secondary btn--sm" id="plan-link-advertising">Vincular imágenes publicitarias</button>
+          <button type="button" class="btn btn--secondary btn--sm" id="plan-link-template">Vincular imágenes de plantilla</button>
           <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span id="plan-file-label">Subir</span>
@@ -2079,6 +2120,15 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
           <small style="display:block;margin-top:4px;color:var(--text-muted)">Este criterio se aplicará en “Añadir grupos” del compositor de Facebook cuando la publicación tenga imágenes. Déjalo vacío para usar el recorrido habitual.</small>
         </div>
       </div>
+      ${cuentasPlanificador.modo === 'por_publicacion' ? `
+        <div class="form-group">
+          <label>Cuenta de Facebook para esta publicación</label>
+          <select name="account_id" id="plan-account" class="form-control">
+            <option value="A" ${cuentaInicial === 'A' ? 'selected' : ''}>Cuenta A</option>
+            <option value="B" ${cuentaInicial === 'B' ? 'selected' : ''}>Cuenta B</option>
+          </select>
+          <small style="color:var(--text-muted)">Todos los destinos de este evento se publicarán con la cuenta elegida.</small>
+        </div>` : ''}
 
       <div id="plan-avisos"></div>
       <div id="plan-preview"></div>
@@ -2097,12 +2147,15 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
   const selectedProductIds = new Set(
     Array.isArray(ev?.product_ids) ? ev.product_ids : (ev?.product_id ? [ev.product_id] : [])
   );
+  const templateLinkedProductIds = new Set();
+  const templateImageUrlByProduct = new Map();
   const draftSnapshot = () => JSON.stringify({
     imgs: imgs.slice().sort(),
     groups: [...document.querySelectorAll('.plan-gc:checked')].map(c => c.value).sort(),
     products: [...selectedProductIds].sort(),
     text: document.getElementById('plan-texto')?.value || '',
     groupSearch: document.getElementById('plan-grupo-criterio')?.value || '',
+    account: document.getElementById('plan-account')?.value || '',
   });
   const init = draftSnapshot();
   setModalCloseGuard(async () => {
@@ -2249,6 +2302,11 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
         event.stopPropagation();
         const i = imgs.indexOf(button.dataset.url);
         if (i !== -1) imgs.splice(i, 1);
+        for (const [productId, imageUrl] of templateImageUrlByProduct) {
+          if (imageUrl !== button.dataset.url) continue;
+          templateImageUrlByProduct.delete(productId);
+          templateLinkedProductIds.delete(productId);
+        }
         pintarThumbs();
       });
     });
@@ -2355,6 +2413,86 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
     if (linked) detail.push(`${linked} imagen(es) publicitaria(s)`);
     if (fallback) detail.push(`${fallback} primera(s) imagen(es) como alternativa`);
     showToast(`Vinculadas ${detail.join(' y ')}`, 'success');
+  });
+  document.getElementById('plan-link-template').addEventListener('click', async event => {
+    const selected = [...selectedProductIds]
+      .map(id => productos.find(product => product.id === id))
+      .filter(Boolean);
+    if (!selected.length) {
+      return showToast('Seleccioná al menos un producto para generar su imagen de plantilla', 'warning');
+    }
+
+    const pending = selected.filter(product => !templateLinkedProductIds.has(product.id));
+    if (!pending.length) {
+      return showToast('Ya vinculaste las imágenes de plantilla de los productos seleccionados', 'warning');
+    }
+
+    const withoutImage = pending.filter(product =>
+      !product.image_url && !(Array.isArray(product.images) && product.images.some(Boolean))
+    );
+    const candidates = pending.filter(product =>
+      product.image_url || (Array.isArray(product.images) && product.images.some(Boolean))
+    );
+    const availableSlots = MAX_IMAGES - imgs.length;
+    if (availableSlots <= 0) return showToast(`Máximo ${MAX_IMAGES} imágenes`, 'warning');
+    const queue = candidates.slice(0, availableSlots);
+    const skippedLimit = candidates.length - queue.length;
+    if (!queue.length) {
+      return showToast('Los productos seleccionados no tienen imágenes de producto para generar la plantilla', 'warning');
+    }
+
+    let imageOptions;
+    try {
+      imageOptions = getGestoresImageOptions();
+    } catch (err) {
+      return showToast(`No se pudo leer la configuración de imágenes: ${err.message}`, 'error');
+    }
+
+    const button = event.currentTarget;
+    const originalText = button.textContent;
+    const failed = [];
+    let linked = 0;
+    button.disabled = true;
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        const product = queue[i];
+        button.textContent = `Generando ${i + 1}/${queue.length}…`;
+        let url;
+        try {
+          const canvas = await generateProductImage(product, imageOptions);
+          const blob = await canvasToBlob(canvas, 'image/png');
+          const file = new File([blob], `${slugify(product.name)}.png`, { type: blob.type || 'image/png' });
+          const uploaded = await api.uploadImage(file);
+          if (typeof uploaded.url !== 'string' || !uploaded.url) {
+            throw new Error('El servidor no devolvió la URL de la imagen');
+          }
+          url = uploaded.url;
+        } catch (err) {
+          failed.push(`${product.name}: ${err.message}`);
+          continue;
+        }
+
+        if (!imgs.includes(url)) imgs.push(url);
+        templateLinkedProductIds.add(product.id);
+        templateImageUrlByProduct.set(product.id, url);
+        linked++;
+        pintarThumbs();
+      }
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+
+    const details = [];
+    if (linked) details.push(`${linked} imagen(es) de plantilla vinculada(s)`);
+    if (withoutImage.length) details.push(`${withoutImage.length} producto(s) omitido(s) sin imagen`);
+    if (skippedLimit) details.push(`${skippedLimit} omitido(s) por el máximo de ${MAX_IMAGES}`);
+    if (failed.length) {
+      const failures = failed.slice(0, 3).join('; ');
+      details.push(`${failed.length} error(es): ${failures}${failed.length > 3 ? '; …' : ''}`);
+    }
+    const type = failed.length ? 'error' : withoutImage.length || skippedLimit ? 'warning' : 'success';
+    showToast(details.join(' · '), type);
   });
   urlIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('plan-addurl').click(); } });
 
@@ -2499,8 +2637,9 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
       } else {
         cajaAvisos.innerHTML = '';
       }
+      const cuenta = document.getElementById('plan-account')?.value;
       cajaPreview.innerHTML = `<div class="plan-preview">
-        <b>Se publicará el ${escHtml(formatDateTime(iso))}</b> en ${gs.length} grupo(s): ${escHtml(gs.join(', '))}.
+        <b>Se publicará el ${escHtml(formatDateTime(iso))}${cuenta ? ` · Cuenta ${cuenta}` : ''}</b> en ${gs.length} grupo(s): ${escHtml(gs.join(', '))}.
         <br><span style="color:var(--text-muted);font-size:.74rem">${imgs.length} de ${MAX_IMAGES} imagen(es). Podés elegir varias a la vez. El disparador corre cada minuto, así que puede salir hasta ~1 min después de esa hora.</span>
       </div>`;
     } catch { /* los avisos son un extra: si fallan, se sigue */ }
@@ -2508,6 +2647,7 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
 
   selFecha.addEventListener('change', avisosDeb);
   selFecha.addEventListener('input', avisosDeb);
+  document.getElementById('plan-account')?.addEventListener('change', avisosDeb);
   document.querySelectorAll('.plan-gc').forEach(c => c.addEventListener('change', avisosDeb));
 
   // ── grupos ya usados en ese día: amarillo al mirarlos, naranja al elegirlos ──
@@ -2589,6 +2729,9 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
         images: imgs,
         publication_date: isoFecha,
       };
+      if (cuentasPlanificador.modo === 'por_publicacion') {
+        payload.account_id = document.getElementById('plan-account')?.value || cuentasPlanificador.cuenta_default;
+      }
 
       let pubId = ev?.id;
       if (pubId) await api.updatePublication(pubId, payload);
