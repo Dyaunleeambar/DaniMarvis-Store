@@ -5,6 +5,7 @@ import { publishToFacebook, publishToInstagram } from '../lib/facebook.js';
 import { registrarPlan } from '../lib/plans.js';
 import { advanceDestinos, catalogo, upsertCatalogo, peekDestinos } from '../lib/coordination.js';
 import { transaccion } from '../db/database.js';
+import { desvincularPublicacionEliminada } from '../lib/duplicarDia.js';
 
 const router = Router();
 
@@ -481,11 +482,18 @@ router.delete('/:id', (req, res) => {
   const existing = db.prepare('SELECT id FROM publications WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Publicación no encontrada' });
 
-  // Los destinos se borran junto con la publicación: si quedaran en la cola,
-  // el worker legado los tomaría igual y publicaría un post huérfano.
-  db.prepare('DELETE FROM publication_queue WHERE publication_id = ?').run(req.params.id);
-  db.prepare('DELETE FROM publication_plans WHERE publication_id = ?').run(req.params.id);
-  db.prepare('DELETE FROM publications WHERE id = ?').run(req.params.id);
+  try {
+    transaccion(db, () => {
+      // Los destinos se borran junto con la publicación: si quedaran en la cola,
+      // el worker legado los tomaría igual y publicaría un post huérfano.
+      db.prepare('DELETE FROM publication_queue WHERE publication_id = ?').run(req.params.id);
+      db.prepare('DELETE FROM publication_plans WHERE publication_id = ?').run(req.params.id);
+      desvincularPublicacionEliminada(db, req.params.id);
+      db.prepare('DELETE FROM publications WHERE id = ?').run(req.params.id);
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `No se pudo eliminar la publicación: ${err.message}` });
+  }
   res.json({ message: 'Publicación eliminada' });
 });
 

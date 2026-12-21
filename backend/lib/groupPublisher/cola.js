@@ -353,6 +353,7 @@ async function runGroupPublish({
   const effectiveMode = mode || cfg.mode;
   const startedAt = toIsoUtc(new Date()).slice(0, 19);
   const accountSettings = getCuentasConfig();
+  const perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
   const accountSeed = (ids && ids.length)
     ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id) && resolveGroupUrl(c))
     : dueCandidates().filter(c => resolveGroupUrl(c));

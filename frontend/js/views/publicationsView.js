@@ -28,6 +28,28 @@ const MAX_IMAGES = 50;
 const DIA_MS = 86400000;
 const HORA_MIN = 6;
 const HORA_MAX = 23;
+const VERSIONES_TEXTO_PUBLICACION = [
+  {
+    id: 'version1',
+    label: 'Presentación',
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18M5 10v10h14V10M3 10l2-6h14l2 6M9 20v-6h6v6"/></svg>',
+  },
+  {
+    id: 'version2',
+    label: 'Precios',
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 13-8 8-9-9V3h9l8 8a1.4 1.4 0 0 1 0 2Z"/><circle cx="7.5" cy="7.5" r="1"/></svg>',
+  },
+  {
+    id: 'version3',
+    label: 'Envío',
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11v11H3zM14 10h4l3 3v4h-7z"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="18" cy="19" r="1.5"/></svg>',
+  },
+  {
+    id: 'version4',
+    label: 'Detalles',
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v5h5M9 12h7M9 16h7"/></svg>',
+  },
+];
 
 let container = null;
 let agenda = null;          // respuesta de /api/agenda
@@ -1097,7 +1119,7 @@ window._agendaDuplicarDia = function (fecha) {
     // El primer clic sobre un día ya duplicado pide confirmación (ver el handler
     // de `okEl`); el texto del botón tiene que decir cuál de los dos es.
     if (confirmarRepeticion && plan?.ya_duplicada && n > 0) {
-      okEl.textContent = `Duplicar igual (ya lo hiciste ${plan.ya_duplicada} ${plan.ya_duplicada === 1 ? 'vez' : 'veces'})`;
+      okEl.textContent = `Duplicar igual (ya hay ${plan.ya_duplicada} ${plan.ya_duplicada === 1 ? 'copia' : 'copias'})`;
       okEl.classList.add('btn--danger');
       return;
     }
@@ -1198,9 +1220,9 @@ window._agendaDuplicarDia = function (fecha) {
     previaEl.innerHTML = `
       ${plan.ya_duplicada ? `
         <div class="agenda-aviso agenda-aviso--warn" style="margin-bottom:10px">
-          <b>Ya duplicaste el ${escHtml(formatDate(plan.desde))} al ${escHtml(formatDate(plan.hasta))}
-          ${plan.ya_duplicada === 1 ? 'una vez' : `${plan.ya_duplicada} veces`}.</b>
-          Si volvés a duplicar, esas publicaciones quedan repetidas en el ${escHtml(formatDate(plan.hasta))}.
+          <b>Ya hay ${plan.ya_duplicada} ${plan.ya_duplicada === 1 ? 'copia existente' : 'copias existentes'}
+          del ${escHtml(formatDate(plan.desde))} en el ${escHtml(formatDate(plan.hasta))}.</b>
+          Si volvés a duplicar, se agregarán copias adicionales.
         </div>` : ''}
       <div style="display:flex;align-items:center;gap:10px;margin:2px 0 8px">
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:.78rem;font-weight:600">
@@ -1291,8 +1313,8 @@ window._agendaDuplicarDia = function (fecha) {
     if (plan?.ya_duplicada && !confirmarRepeticion) {
       confirmarRepeticion = true;
       okEl.textContent = plan.ya_duplicada === 1
-        ? 'Duplicar igual (ya lo hiciste 1 vez)'
-        : `Duplicar igual (ya lo hiciste ${plan.ya_duplicada} veces)`;
+        ? 'Duplicar igual (ya hay 1 copia)'
+        : `Duplicar igual (ya hay ${plan.ya_duplicada} copias)`;
       okEl.classList.add('btn--danger');
       return;
     }
@@ -2062,15 +2084,19 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
         <label>Texto de publicación</label>
         <textarea name="publish_text" class="form-control" id="plan-texto" style="min-height:130px">${escHtml(ev?.publish_text || '')}</textarea>
         <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
-          <button type="button" class="btn btn--sm btn--secondary" id="plan-generar">Generar 3 versiones</button>
+          <button type="button" class="btn btn--sm btn--secondary" id="plan-generar">Generar 4 versiones</button>
           <button type="button" class="btn btn--sm btn--ghost" id="plan-copiar">Copiar</button>
         </div>
         <div id="plan-versiones" hidden style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:8px">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-            <button type="button" class="btn btn--sm btn--primary" data-plan-version="version1">Versión 1 · Simple</button>
-            <button type="button" class="btn btn--sm btn--secondary" data-plan-version="version2">Versión 2 · Detallada</button>
-            <button type="button" class="btn btn--sm btn--secondary" data-plan-version="version3">Versión 3 · Completa</button>
+          <div class="plan-version-tabs" role="group" aria-label="Versiones de texto publicitario">
+            ${VERSIONES_TEXTO_PUBLICACION.map((version, index) => `
+              <button type="button" class="btn btn--sm ${index === 0 ? 'btn--primary' : 'btn--secondary'} plan-version-tab"
+                data-plan-version="${version.id}" aria-pressed="${index === 0}">
+                ${version.icon}<span>V${index + 1} · ${version.label}</span>
+              </button>
+            `).join('')}
           </div>
+          <div id="plan-version-active" class="plan-version-active" aria-live="polite"></div>
           <pre id="plan-version-preview" style="white-space:pre-wrap;overflow:auto;max-height:300px;margin:0 0 8px;font:inherit"></pre>
           <button type="button" class="btn btn--sm btn--secondary" id="plan-usar-version">Usar esta versión</button>
         </div>
@@ -2551,6 +2577,12 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
     if (!versionesGeneradas || !versionesGeneradas[version]) return;
     versionActual = version;
     vistaVersion.textContent = versionesGeneradas[version];
+    const meta = VERSIONES_TEXTO_PUBLICACION.find(item => item.id === version);
+    const activeLabel = document.getElementById('plan-version-active');
+    if (meta && activeLabel) {
+      const index = VERSIONES_TEXTO_PUBLICACION.indexOf(meta) + 1;
+      activeLabel.innerHTML = `${meta.icon}<span>Versión ${index} · ${meta.label}</span>`;
+    }
     document.querySelectorAll('[data-plan-version]').forEach(button => {
       const active = button.dataset.planVersion === version;
       button.classList.toggle('btn--primary', active);
@@ -2575,8 +2607,8 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
       const sinDescripcion = seleccionados.filter(p => !/caracter[ií]sticas esenciales\s*:/i.test(String(p.description || '')));
       showToast(
         sinDescripcion.length
-          ? `Versiones generadas; ${sinDescripcion.length} producto(s) no tienen descripción técnica guardada`
-          : 'Tres versiones generadas desde los datos de los productos',
+          ? `Cuatro versiones generadas; ${sinDescripcion.length} producto(s) no tienen descripción técnica guardada`
+          : 'Cuatro versiones generadas desde los datos de los productos',
         sinDescripcion.length ? 'warning' : 'success'
       );
     } catch (err) {

@@ -10,7 +10,10 @@
 // de publicaciones desaparecía de un golpe. Estos tests fijan lo contrario: el
 // origen queda intacto y la copia es lo único que aparece nuevo.
 import { abrirMemoria } from './helpers/sqljs.mjs';
-import { planDuplicacionDia, duplicarPublicacion, acotarPlan, contextoRotacion, offsetRotacion, reubicarDuplicadas } from '../backend/lib/duplicarDia.js';
+import {
+  planDuplicacionDia, duplicarPublicacion, acotarPlan, contextoRotacion,
+  offsetRotacion, reubicarDuplicadas, desvincularPublicacionEliminada,
+} from '../backend/lib/duplicarDia.js';
 import { transaccion } from '../backend/lib/transaccion.js';
 
 let fallos = 0;
@@ -299,21 +302,37 @@ ok('el plan recuerda la hora que usó', bloque.hora_inicio === '14:00' && plan.h
 // comparación de horarios no diría nada.
 console.log('ya duplicado');
 ok('un día sin duplicar no avisa',
-   plan.ya_duplicada === 0 && !plan.avisos.some(a => /Ya duplicaste/.test(a)),
+   plan.ya_duplicada === 0 && !plan.avisos.some(a => /Ya hay .*copias? existentes/.test(a)),
    JSON.stringify(plan.avisos));
 
 const UNA = '2026-10-20', DOS = '2026-10-21';
 // El ISO lo decide el plan del día destino, no el `hasta` del vínculo: la copia
 // cae donde dice a_iso. Usar el a_iso de otro plan siembra las copias en el día
 // que ese plan dice, que es justo el día de los tests de selección.
+let copiaUna;
 transaccion(db, () => {
   const sola = planDuplicacionDia(db, D, UNA);
-  duplicarPublicacion(db, sola.duplicadas[0].id, sola.duplicadas[0].a_iso, D, UNA);
+  copiaUna = duplicarPublicacion(db, sola.duplicadas[0].id, sola.duplicadas[0].a_iso, D, UNA);
 });
 const primera = planDuplicacionDia(db, D, UNA);
-ok('una sola vez lo dice en singular',
-   primera.ya_duplicada === 1 && primera.avisos.some(a => /Ya duplicaste.* 1 vez:/.test(a)),
+ok('una sola copia se cuenta en singular',
+   primera.ya_duplicada === 1 && primera.avisos.some(a => /Ya hay 1 copia existente/.test(a)),
    JSON.stringify(primera.avisos));
+db.prepare('DELETE FROM publication_queue WHERE publication_id = ?').run(copiaUna);
+db.prepare('DELETE FROM publications WHERE id = ?').run(copiaUna);
+ok('una copia borrada manualmente ya no cuenta aunque quede su vínculo antiguo',
+   !!db.prepare('SELECT id FROM publication_clones WHERE clon_id = ?').get(copiaUna)
+   && planDuplicacionDia(db, D, UNA).ya_duplicada === 0,
+   JSON.stringify(planDuplicacionDia(db, D, UNA).avisos));
+db.prepare("INSERT INTO publications (id, publication_date) VALUES ('hijo-vivo', ?)")
+  .run(hora('2026-10-22T10:00'));
+db.prepare(`INSERT INTO publication_clones (id, origen_id, clon_id, desde, hasta)
+            VALUES ('link-derivado', ?, 'hijo-vivo', ?, '2026-10-25')`).run(copiaUna, D);
+desvincularPublicacionEliminada(db, copiaUna);
+ok('al eliminar una copia limpia su vínculo obsoleto',
+   !db.prepare('SELECT id FROM publication_clones WHERE clon_id = ?').get(copiaUna));
+ok('las copias descendientes conservan su vínculo sin el origen borrado',
+   db.prepare('SELECT origen_id FROM publication_clones WHERE id = ?').get('link-derivado').origen_id === null);
 
 transaccion(db, () => {
   for (const d of planDuplicacionDia(db, D, DOS).duplicadas) {
@@ -323,7 +342,8 @@ transaccion(db, () => {
 const repetido = planDuplicacionDia(db, D, DOS);
 ok('después de duplicar, el plan cuenta las veces',
    repetido.ya_duplicada === plan.duplicadas.length, String(repetido.ya_duplicada));
-ok('y el aviso dice cuántas', repetido.avisos.some(a => a.includes(`${plan.duplicadas.length} veces`)),
+ok('y el aviso dice cuántas copias existen',
+   repetido.avisos.some(a => a.includes(`${plan.duplicadas.length} copias existentes`)),
    JSON.stringify(repetido.avisos));
 ok('el aviso no cambia el plan ni lo impide', repetido.duplicadas.length === plan.duplicadas.length);
 ok('acotarPlan deja pasar el contador', acotarPlan(repetido, [pPendiente]).ya_duplicada === repetido.ya_duplicada);

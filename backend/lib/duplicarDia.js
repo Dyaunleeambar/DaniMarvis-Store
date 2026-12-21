@@ -248,6 +248,11 @@ export function duplicarPublicacion(db, pubId, iso, desde, hasta, rotacion = nul
   return clonId;
 }
 
+export function desvincularPublicacionEliminada(db, pubId) {
+  db.prepare('DELETE FROM publication_clones WHERE clon_id = ?').run(pubId);
+  db.prepare('UPDATE publication_clones SET origen_id = NULL WHERE origen_id = ?').run(pubId);
+}
+
 /**
  * Qué se duplicaría al llevar todas las publicaciones de `desde` a `hasta`.
  *
@@ -466,13 +471,16 @@ export function planDuplicacionDia(db, desde, hasta, horaInicio, opciones = {}) 
   // tiempo y parece que no pasó nada— deja el día destino con dos copias de cada
   // publicación, que es exactamente lo que pasó: dos ejecuciones, no un error.
   const previas = db.prepare(`
-    SELECT COUNT(*) AS n FROM publication_clones WHERE desde = ? AND hasta = ?
+    SELECT COUNT(DISTINCT pc.clon_id) AS n
+    FROM publication_clones pc
+    JOIN publications copia ON copia.id = pc.clon_id
+    WHERE pc.desde = ? AND pc.hasta = ?
   `).get(desde, hasta);
   const yaDuplicada = Number(previas?.n) || 0;
   if (yaDuplicada) {
     avisos.push(
-      `Ya duplicaste el ${desde} al ${hasta} ${yaDuplicada === 1 ? '1 vez' : `${yaDuplicada} veces`}: ` +
-      `si volvés a duplicar, el ${hasta} queda con las copias repetidas.`
+      `Ya hay ${yaDuplicada} ${yaDuplicada === 1 ? 'copia existente' : 'copias existentes'} del ${desde} en el ${hasta}: ` +
+      `si volvés a duplicar, se agregarán copias adicionales.`
     );
   }
 

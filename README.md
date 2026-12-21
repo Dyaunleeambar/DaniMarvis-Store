@@ -971,6 +971,8 @@ Los filtros no reemplazan el lote ya seleccionado: pueden cambiar la lista visib
 3. **Reordenar** — Cambiar el orden de las publicaciones con drag-and-drop.
 4. **Publicar** — Envía la publicación a Facebook (Graph API) o Instagram.
 
+En el Planificador, **Generar 4 versiones** prepara textos para un lote con enfoques de presentación, precios, envío y detalles. Los iconos y nombres de versión aparecen solo en el selector y la vista previa; no se agregan al mensaje publicado. Las formas de pago se incluyen en las versiones de precios y de envío.
+
 ### Duplicado múltiple desde el calendario
 
 El botón **Duplicar** del detalle o de una fila del calendario abre un modal específico. Permite:

@@ -89,13 +89,6 @@ function extraerCaracteristicas(description) {
   return features;
 }
 
-function caracteristicasBreves(features) {
-  const priority = /(capacidad|tecnolog[ií]a|funci[oó]n|sistema|dispensador|tipo|pantalla|conectividad|control|descongelaci[oó]n)/i;
-  const prioritized = features.filter(feature => priority.test(feature));
-  const rest = features.filter(feature => !priority.test(feature));
-  return [...prioritized, ...rest].slice(0, 2);
-}
-
 function agruparProductos(products) {
   const groups = new Map();
   const items = products.map(product => {
@@ -117,17 +110,10 @@ function agruparProductos(products) {
   return { items, groups: [...groups.values()] };
 }
 
-function encabezado(icons) {
-  return `${icons} DaniMarvis-Store – Tu destino, tu tienda online\n\n`
-    + `🛒 Catálogo:\n${CATALOGO_URL}\n`;
-}
-
-function tituloPrincipal(groups) {
-  if (groups.length === 1) {
-    const group = groups[0];
-    return `${group.emoji} ${group.label} – NUEVOS ✅`;
-  }
-  return '📦 PRODUCTOS SELECCIONADOS – NUEVOS ✅';
+function encabezado(whatsappFirst) {
+  const whatsapp = `WhatsApp ☎️ ${WHATSAPP}`;
+  const catalogo = `Catálogo: ${CATALOGO_URL}`;
+  return `#DaniMarvis_Store\n${whatsappFirst ? `${whatsapp}\n${catalogo}` : `${catalogo}\n${whatsapp}`}\n\n`;
 }
 
 function tituloDeGrupo(group, groups) {
@@ -138,15 +124,6 @@ function zonasUniformes(items) {
   return new Set(items.map(item => item.zones)).size === 1;
 }
 
-function bloqueZonas(items) {
-  if (!zonasUniformes(items)) return '';
-  return `🚚 ENVÍO GRATIS:\n✅ ${items[0].zones}\n\n`;
-}
-
-function sufijoZona(item, mixedZones) {
-  return mixedZones ? ` — Envío gratis a ${item.zones}` : '';
-}
-
 function garantiaComun(items) {
   const warranties = items.map(item => String(item.warranty || '').trim());
   if (!warranties.length || warranties.some(value => !value)) return '';
@@ -154,62 +131,56 @@ function garantiaComun(items) {
   return unique.size === 1 ? [...unique.values()][0] : '';
 }
 
-function garantiaPorProducto(item, commonWarranty) {
-  if (commonWarranty || !item.warranty) return '';
-  return ` (Garantía: ${String(item.warranty).trim()})`;
+function listadoNombres(groups) {
+  return groups.map(group => {
+    const lines = group.products.map(item => `• ${item.publicName}`);
+    return `${tituloDeGrupo(group, groups)}${lines.join('\n')}`;
+  }).join('\n\n');
 }
 
-function pie(items, groups) {
-  const warranty = garantiaComun(items);
-  const guaranteeText = warranty
-    ? `✅ Productos nuevos con Garantía de ${warranty} y Factura`
-    : '✅ Productos nuevos con Garantía y Factura';
-  const tags = [...new Set([
-    '#DaniMarvis_Store',
+function listadoPrecios(groups) {
+  return groups.map(group => {
+    const lines = group.products.map(item => `• ${item.publicName} — $ ${item.priceText} USD`);
+    return `${tituloDeGrupo(group, groups)}${lines.join('\n')}`;
+  }).join('\n\n');
+}
+
+function bloqueEnvioGratis(items) {
+  const destinos = zonasUniformes(items)
+    ? [`📍 ${items[0].zones}`]
+    : items.map(item => `📍 ${item.publicName}: ${item.zones}`);
+  return `🚚 Envío Gratis:\n${destinos.join('\n')}`;
+}
+
+function bloqueGarantias(items) {
+  const comunes = garantiaComun(items);
+  if (comunes) return `🛡️ Garantía de ${comunes}.`;
+  const conGarantia = items.filter(item => String(item.warranty || '').trim());
+  if (!conGarantia.length) return '';
+  return `🛡️ Garantía:\n${conGarantia.map(item =>
+    `• ${item.publicName}: ${String(item.warranty).trim()}`
+  ).join('\n')}`;
+}
+
+function etiquetas(groups) {
+  return [...new Set([
     ...groups.flatMap(group => group.tags),
     '#OfertasCuba',
     '#EnvíoGratis',
-  ])].slice(0, 5);
-  return `${guaranteeText}\n`
-    + '✅ Pago: USD / MN / Zelle\n'
-    + `📲 WhatsApp: ${WHATSAPP}\n\n`
-    + tags.join(' ');
+  ])].slice(0, 4).join(' ');
 }
 
-function listadoSimple(groups, items) {
-  const mixedZones = !zonasUniformes(items);
-  return groups.map(group => {
-    const lines = group.products.map(item =>
-      `➡️ ${item.publicName} – $${item.priceText} USD 💵${sufijoZona(item, mixedZones)}${garantiaPorProducto(item, garantiaComun(items))}`
-    );
-    return `${tituloDeGrupo(group, groups)}${lines.join('\n')}`;
-  }).join('\n\n');
+function bloqueDetalles(item) {
+  const features = item.features.length
+    ? `\n${item.features.map(feature => `   • ${feature}`).join('\n')}`
+    : '';
+  const warranty = item.warranty ? `\n   🛡️ Garantía: ${String(item.warranty).trim()}` : '';
+  return `♨️ ${item.publicName}\n   💲 Precio: $ ${item.priceText} USD${warranty}${features}\n   🚚 Envío gratis a ${item.zones}`;
 }
 
-function listadoDetallado(groups, items) {
-  const mixedZones = !zonasUniformes(items);
+function listadoCompleto(groups) {
   return groups.map(group => {
-    const lines = group.products.map(item => {
-      const features = caracteristicasBreves(item.features);
-      const detail = features.length ? `\n   🔹 ${features.join(' · ')}` : '';
-      const zones = mixedZones ? `\n   🚚 Envío gratis a ${item.zones}` : '';
-      return `➡️ ${item.publicName} – $${item.priceText} USD 💵${garantiaPorProducto(item, garantiaComun(items))}${detail}${zones}`;
-    });
-    return `${tituloDeGrupo(group, groups)}${lines.join('\n')}`;
-  }).join('\n\n');
-}
-
-function listadoCompleto(groups, items) {
-  const mixedZones = !zonasUniformes(items);
-  return groups.map(group => {
-    const blocks = group.products.map(item => {
-      const features = item.features.length
-        ? `\n${item.features.map(feature => `   • ${feature}`).join('\n')}`
-        : '';
-      const warranty = garantiaPorProducto(item, garantiaComun(items));
-      const zones = mixedZones ? `\n   Envío gratis a ${item.zones}.` : '';
-      return `➡️ ${item.publicName}${warranty} – $${item.priceText} USD 💵${features}${zones}`;
-    });
+    const blocks = group.products.map(bloqueDetalles);
     return `${tituloDeGrupo(group, groups)}${blocks.join('\n\n')}`;
   }).join('\n\n');
 }
@@ -219,34 +190,31 @@ export function generarVersionesPublicacion(products) {
     throw new Error('Selecciona al menos un producto para generar las versiones.');
   }
   const { items, groups } = agruparProductos(products);
-  const mixedZones = !zonasUniformes(items);
-  const categoryTitle = tituloPrincipal(groups);
-  const areasInIntro = mixedZones
-    ? '🔽 Envío Gratis según la zona de cada producto 📦'
-    : `🔽 Envío Gratis a ${items[0].zones} 📦`;
-  const commonDeliveryBlock = bloqueZonas(items);
+  const tags = etiquetas(groups);
+  const warranty = bloqueGarantias(items);
+  const version1 = encabezado(true)
+    + `📲 Escríbenos por estos productos:\n\n${listadoNombres(groups)}\n\n`
+    + '🆕 Productos nuevos.\n'
+    + (warranty ? `${warranty}\n` : '')
+    + `${bloqueEnvioGratis(items)}\n\n`
+    + 'Quiénes somos\n'
+    + 'Gestores de ventas que trabajan directamente con importadores. Ofrecemos una experiencia de compra segura, clara y acompañada, desde la consulta hasta la entrega.\n\n'
+    + tags;
 
-  const version1 = encabezado('🏷️')
-    + `${categoryTitle}\n\n`
-    + `Interesados al WhatsApp ☎️ ${WHATSAPP}\n\n`
-    + '🔽 Mensajería Gratis con Garantía y Factura 📝\n\n'
-    + listadoSimple(groups, items)
-    + (commonDeliveryBlock ? `\n\n${commonDeliveryBlock}` : '')
-    + `\n\n${pie(items, groups)}`;
+  const version2 = encabezado(true)
+    + `🏷️ Precios de los productos:\n\n${listadoPrecios(groups)}\n\n`
+    + '💳 Formas de pago: USD, MN al cambio del día (previo acuerdo) y Zelle.\n\n'
+    + tags;
 
-  const version2 = encabezado('🏷️ 🏷️')
-    + `${categoryTitle}\n\n`
-    + `Contáctanos al WhatsApp ☎️ ${WHATSAPP}\n\n`
-    + `${areasInIntro}\n\n`
-    + listadoDetallado(groups, items)
-    + `\n\n${pie(items, groups)}`;
+  const version3 = encabezado(false)
+    + `🏷️ Precios y destinos:\n\n${listadoPrecios(groups)}\n\n`
+    + `${bloqueEnvioGratis(items)}\n\n`
+    + '💳 Formas de pago: USD, MN al cambio del día (previo acuerdo) y Zelle.\n\n'
+    + tags;
 
-  const version3 = encabezado('🏷️ 🏷️ 🏷️')
-    + `${categoryTitle}\n\n`
-    + `Escríbenos al WhatsApp ☎️ ${WHATSAPP}\n\n`
-    + `${areasInIntro}\n\n`
-    + listadoCompleto(groups, items)
-    + `\n\n${pie(items, groups)}`;
+  const version4 = encabezado(false)
+    + `🆕 Productos nuevos\n📋 Información de cada producto:\n\n${listadoCompleto(groups)}\n\n`
+    + tags;
 
-  return { version1, version2, version3 };
+  return { version1, version2, version3, version4 };
 }

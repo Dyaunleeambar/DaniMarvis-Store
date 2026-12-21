@@ -267,8 +267,8 @@ pedir('dup-hora').value = '';
 await pedir('dup-destino').listeners.change();
 
 ok('la vista previa avisa que ya se duplicó',
-   pedir('dup-previa').innerHTML.includes('Ya duplicaste el') && pedir('dup-previa').innerHTML.includes('3 veces'),
-   pedir('dup-previa').innerHTML.match(/Ya duplicaste[^<]*/)?.[0]);
+   pedir('dup-previa').innerHTML.includes('Ya hay 3 copias existentes'),
+   pedir('dup-previa').innerHTML.match(/Ya hay[^<]*/)?.[0]);
 ok('y el botón arranca normal, sin吓人', pedir('dup-ok').textContent === 'Duplicar 3 publicaciones',
    pedir('dup-ok').textContent);
 
@@ -277,7 +277,7 @@ ok('el primer clic NO duplica',
    pedidos.filter(p => p.body && p.url.endsWith('/duplicar-dia')).length === postsAntes,
    'se mandaron ' + (pedidos.filter(p => p.body && p.url.endsWith('/duplicar-dia')).length - postsAntes) + ' POST');
 ok('pide el clic de más y lo dice en el botón',
-   /Duplicar igual \(ya lo hiciste 3 veces\)/.test(pedir('dup-ok').textContent),
+   /Duplicar igual \(ya hay 3 copias\)/.test(pedir('dup-ok').textContent),
    pedir('dup-ok').textContent);
 
 await pedir('dup-ok').listeners.click();
