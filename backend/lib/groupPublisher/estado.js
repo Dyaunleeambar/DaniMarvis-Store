@@ -11,12 +11,23 @@ export function lastPublishedInfo() {
   return row?.published_at || null;
 }
 
-export function countPublishedToday() {
+function cuentaValida(value) {
+  const cuenta = String(value || '').toUpperCase();
+  return cuenta === 'A' || cuenta === 'B' ? cuenta : null;
+}
+
+export function countPublishedToday(accountId = null) {
   const db = getDB();
   const { start, end } = localDayBoundaries();
+  const cuenta = cuentaValida(accountId);
   const row = db.prepare(
-    "SELECT COUNT(*) as c FROM publication_queue WHERE status = 'published' AND published_at >= ? AND published_at < ?"
-  ).get(start, end);
+    `SELECT COUNT(*) as c
+     FROM publication_queue pq
+     LEFT JOIN publications p ON p.id = pq.publication_id
+     WHERE pq.status = 'published'
+       AND pq.published_at >= ? AND pq.published_at < ?
+       AND (? IS NULL OR COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) = ?)`
+  ).get(start, end, cuenta, cuenta);
   return Number(row?.c) || 0;
 }
 
@@ -46,21 +57,33 @@ export function elegirAnclaIntento({ marca, finMs }) {
   return Number.isNaN(finMs) || finMs === null || finMs === undefined ? null : finMs;
 }
 
-export function lastAttemptInfo() {
+export function lastAttemptInfo(accountId = null) {
   const db = getDB();
+  const cuenta = cuentaValida(accountId);
   const row = db.prepare(`
     SELECT MAX(t) AS t FROM (
-      SELECT published_at AS t FROM publication_queue WHERE published_at IS NOT NULL
+      SELECT pq.published_at AS t
+      FROM publication_queue pq
+      LEFT JOIN publications p ON p.id = pq.publication_id
+      WHERE pq.published_at IS NOT NULL
+        AND (? IS NULL OR COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) = ?)
       UNION ALL
-      SELECT updated_at AS t FROM publication_queue WHERE status = 'error' AND updated_at IS NOT NULL
+      SELECT pq.updated_at AS t
+      FROM publication_queue pq
+      LEFT JOIN publications p ON p.id = pq.publication_id
+      WHERE pq.status = 'error' AND pq.updated_at IS NOT NULL
+        AND (? IS NULL OR COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) = ?)
     )
-  `).get();
+  `).get(cuenta, cuenta, cuenta, cuenta);
   const ms = fechaMs(row?.t);
 
   let marca = null;
   try {
     const cfgRow = db.prepare('SELECT publish_config FROM settings WHERE id = 1').get();
-    marca = JSON.parse(cfgRow?.publish_config || '{}')._ultimoIntento;
+    const pc = JSON.parse(cfgRow?.publish_config || '{}');
+    marca = cuenta
+      ? pc._ultimoIntentoPorCuenta?.[cuenta]
+      : pc._ultimoIntento;
   } catch { /* sin marca: se cae al plan B */ }
 
   return elegirAnclaIntento({ marca, finMs: Number.isNaN(ms) ? null : ms });
@@ -70,11 +93,13 @@ export function lastAttemptInfo() {
  * Gap (ms) que se sorteó al registrar el último intento, o null si no hay (modo fijo,
  * marca vieja o sin marca). Solo vale si el ancla del gap es esa marca.
  */
-export function lastAttemptGapMs() {
+export function lastAttemptGapMs(accountId = null) {
   try {
     const db = getDB();
     const cfgRow = db.prepare('SELECT publish_config FROM settings WHERE id = 1').get();
-    const marca = JSON.parse(cfgRow?.publish_config || '{}')._ultimoIntento;
+    const pc = JSON.parse(cfgRow?.publish_config || '{}');
+    const cuenta = cuentaValida(accountId);
+    const marca = cuenta ? pc._ultimoIntentoPorCuenta?.[cuenta] : pc._ultimoIntento;
     const g = Number(marca?.gap_ms);
     const tieneAncla = Number(marca?.ms) > 0 || !Number.isNaN(fechaMs(marca?.at));
     return tieneAncla && Number.isFinite(g) && g > 0 ? g : null;
@@ -86,36 +111,43 @@ export function lastAttemptGapMs() {
  * nuevo. Mismas filas que cuenta countAttemptsSince, pero con su hora: sirve para
  * decir cuánto falta para que el tope por hora vuelva a dejar salir.
  */
-export function attemptTimesSince(msDesde) {
+export function attemptTimesSince(msDesde, accountId = null) {
   const db = getDB();
+  const cuenta = cuentaValida(accountId);
   const desde = new Date(msDesde).toISOString();
   const desdeSql = desde.replace('T', ' ');
   const filas = db.prepare(`
-    SELECT CASE WHEN published_at IS NOT NULL AND replace(published_at,'T',' ') >= ?
-                THEN published_at ELSE updated_at END AS t
-    FROM publication_queue
-    WHERE status IN ('published','error')
+    SELECT CASE WHEN pq.published_at IS NOT NULL AND replace(pq.published_at,'T',' ') >= ?
+                THEN pq.published_at ELSE pq.updated_at END AS t
+    FROM publication_queue pq
+    LEFT JOIN publications p ON p.id = pq.publication_id
+    WHERE pq.status IN ('published','error')
       AND (
-        (published_at IS NOT NULL AND replace(published_at,'T',' ') >= ?)
-        OR (status = 'error' AND replace(updated_at,'T',' ') >= ?)
+        (pq.published_at IS NOT NULL AND replace(pq.published_at,'T',' ') >= ?)
+        OR (pq.status = 'error' AND replace(pq.updated_at,'T',' ') >= ?)
       )
-  `).all(desdeSql, desdeSql, desdeSql);
+      AND (? IS NULL OR COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) = ?)
+  `).all(desdeSql, desdeSql, desdeSql, cuenta, cuenta);
   return filas.map((f) => fechaMs(f.t)).filter((ms) => Number.isFinite(ms)).sort((a, b) => a - b);
 }
 
 /** Intentos (aciertos o fallos) en la última hora, para el tope por hora. */
-export function countAttemptsSince(msDesde) {
+export function countAttemptsSince(msDesde, accountId = null) {
   const db = getDB();
+  const cuenta = cuentaValida(accountId);
   const desde = new Date(msDesde).toISOString();
   const desdeSql = desde.replace('T', ' ');
   const row = db.prepare(`
-    SELECT COUNT(*) AS c FROM publication_queue
-    WHERE status IN ('published','error')
+    SELECT COUNT(*) AS c
+    FROM publication_queue pq
+    LEFT JOIN publications p ON p.id = pq.publication_id
+    WHERE pq.status IN ('published','error')
       AND (
-        (published_at IS NOT NULL AND replace(published_at,'T',' ') >= ?)
-        OR (status = 'error' AND replace(updated_at,'T',' ') >= ?)
+        (pq.published_at IS NOT NULL AND replace(pq.published_at,'T',' ') >= ?)
+        OR (pq.status = 'error' AND replace(pq.updated_at,'T',' ') >= ?)
       )
-  `).get(desdeSql, desdeSql);
+      AND (? IS NULL OR COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) = ?)
+  `).get(desdeSql, desdeSql, cuenta, cuenta);
   return Number(row?.c) || 0;
 }
 

@@ -187,7 +187,7 @@ console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
 {
   const ESQUEMA = `
     CREATE TABLE publications (
-      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]'
+      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]', account_id TEXT
     );
     CREATE TABLE publication_queue (
       id TEXT PRIMARY KEY, publication_id TEXT, group_name TEXT NOT NULL,
@@ -293,15 +293,40 @@ console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
       && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('permitido-b').status === 'pending',
     JSON.stringify(porCuenta));
 
+  db.prepare("INSERT INTO publications (id, publish_text, account_id) VALUES ('p-account-inferido', 'TEXTO HEREDADO', 'A')").run();
+  db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, published_at) VALUES ('historial-cuenta-inferida', 'p-account-inferido', 'Grupo heredado', 'published', ?)")
+    .run(iso(ahora - 2 * MIN));
+  const candidatosInferidos = [
+    { id: 'inferido-a', group_name: 'Grupo heredado', variant_text: 'TEXTO HEREDADO', dedupe_account_id: 'A' },
+    { id: 'inferido-b', group_name: 'Grupo heredado', variant_text: 'TEXTO HEREDADO', dedupe_account_id: 'B' },
+  ];
+  for (const c of candidatosInferidos) {
+    db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES (?, ?, ?, 'pending')")
+      .run(c.id, c.group_name, c.variant_text);
+  }
+  const cuentaInferida = marcarDuplicadosEn(db, candidatosInferidos, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
+  ok('si falta la cuenta en la cola, se infiere de la publicación y solo bloquea A',
+    cuentaInferida.omitidos === 1
+      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('inferido-a').status === 'cancelled'
+      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('inferido-b').status === 'pending',
+    JSON.stringify(cuentaInferida));
+
   db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, published_at) VALUES ('historial-sin-cuenta', 'p-account', 'Grupo legado', 'published', ?)")
     .run(iso(ahora - 2 * MIN));
-  db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES ('candidato-legado', 'Grupo legado', 'MISMO PRODUCTO', 'pending')").run();
-  const legado = marcarDuplicadosEn(db, [
-    { id: 'candidato-legado', group_name: 'Grupo legado', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'B' },
-  ], { ...CFG, dedupe_hours: 5 / 60 }, ahora);
-  ok('el historial antiguo sin cuenta protege conservadoramente ambas cuentas',
-    legado.omitidos === 1
-      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('candidato-legado').status === 'cancelled',
+  const candidatosLegados = [
+    { id: 'candidato-legado-b', group_name: 'Grupo legado', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'B' },
+    { id: 'candidato-legado-desconocido', group_name: 'Grupo legado', variant_text: 'MISMO PRODUCTO' },
+  ];
+  for (const c of candidatosLegados) {
+    db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES (?, ?, ?, 'pending')")
+      .run(c.id, c.group_name, c.variant_text);
+  }
+  const legado = marcarDuplicadosEn(db, candidatosLegados, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
+  ok('historial sin cuenta no bloquea una cuenta conocida distinta',
+    db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('candidato-legado-b').status === 'pending',
+    JSON.stringify(legado));
+  ok('un candidato sin cuenta conocida conserva la protección del historial legado',
+    db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('candidato-legado-desconocido').status === 'cancelled',
     JSON.stringify(legado));
 }
 
@@ -314,7 +339,7 @@ console.log('\n4b. marcarDuplicadosEn: un "revisar" cuenta como posiblemente pub
   // dos veces el mismo texto.
   const ESQUEMA = `
     CREATE TABLE publications (
-      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]'
+      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]', account_id TEXT
     );
     CREATE TABLE publication_queue (
       id TEXT PRIMARY KEY, publication_id TEXT, group_name TEXT NOT NULL,
@@ -598,12 +623,25 @@ console.log('\nlog por corrida: el registro tiene que poder auditar una publicac
   // `currentRun.origen` y `lastResult.origen` son los que lee la UI.
   ok('el origen queda disponible para la UI, no solo en el log',
     /origen: quien/.test(gp) && /r\.origen = c\.origen/.test(gp));
-  // Regresión de una corrida real: `runGroupPublish` reemplaza el `currentRun`
-  // que arma `startGroupPublish` y se comía el origen, así que el log de cierre
-  // salía con `origen=?` en el preciso momento en que había que auditarlo.
-  ok('el segundo currentRun no borra el origen (bug que salió en una corrida real)',
-    /currentRun = \{[^}]*origen: currentRun && currentRun\.origen/.test(gp),
-    'el segundo currentRun tiene que reusar currentRun.origen');
+  // Regresión de una corrida real: `runGroupPublish` reemplazaba el `currentRun`
+  // que arma `startGroupPublish` y se comía el origen. Ahora reutiliza el estado
+  // por cuenta y conserva el origen al asignar los datos de la corrida.
+  ok('el estado por cuenta no borra el origen (bug que salió en una corrida real)',
+    /Object\.assign\(runState,[\s\S]*origen: runState\.origen/.test(gp),
+    'runState tiene que reusar el origen que sembró startGroupPublish');
+  ok('el publicador admite corridas simultáneas entre cuentas distintas',
+    gp.includes('runningAccounts.has(cuenta)')
+      && gp.includes('currentRuns.set(cuenta, runState)')
+      && gp.includes('runningAccounts.add(cuenta)'));
+  ok('por_publicacion no comparte el candado global de turno',
+    gp.includes('if (!perPublication)') && gp.includes('const accountFilter = perPublication'));
+  ok('el disparador por fecha evalúa A y B por separado',
+    gp.includes("const cuentas = perPublication ? ['A', 'B'] : [null]")
+      && gp.includes('decisionActual(cfg, ahora, cuenta)')
+      && gp.includes('accountOverride: cuenta'));
+  ok('el worker automático evalúa A y B por separado',
+    gp.includes("const cuentas = perPublication ? ['A', 'B'] : [null]")
+      && gp.includes('accountId: cuenta, accountSettings'));
 }
 
 console.log('\nformato del log: una línea tiene que bastar para auditar el post');

@@ -42,6 +42,8 @@ const {
   getPublicationAccountId, ACCOUNT_DEFAULTS, normalizarFbProfile,
 } = await import('../backend/lib/accountConfig.js');
 const { getNextPublishAccountId, pickForRun, updateQueue } = await import('../backend/lib/groupPublisher/cola.js');
+const { countPublishedToday, lastAttemptInfo } = await import('../backend/lib/groupPublisher/estado.js');
+const { leerBreaker, limpiarFallos, marcarIntentoAhora, registrarFallo } = await import('../backend/lib/groupPublisher/limites.js');
 
 /** Guarda `cuentas` pasando por el merge real, igual que hace PUT /api/settings. */
 function guardarCuentas(cuentas) {
@@ -187,6 +189,43 @@ console.log('\n3c. la cola registra la cuenta que publicó o pudo publicar');
   ok('un resultado revisar guarda B para evitar duplicados ambiguos',
     revisar.status === 'error' && revisar.account_id === 'B' && revisar.notes.includes('auto:revisar'),
     JSON.stringify(revisar));
+}
+
+console.log('\n3d. los límites de ritmo y corte se guardan por cuenta');
+{
+  marcarIntentoAhora({ gap_modo: 'fijo', min_gap_min: 5 }, 'A');
+  marcarIntentoAhora({ gap_modo: 'fijo', min_gap_min: 5 }, 'B');
+  const pc = JSON.parse(getDB().prepare('SELECT publish_config FROM settings WHERE id = 1').get().publish_config);
+  ok('cada cuenta conserva su propia marca de intento',
+    pc._ultimoIntentoPorCuenta?.A?.ms > 0 && pc._ultimoIntentoPorCuenta?.B?.ms > 0);
+  delete pc._ultimoIntentoPorCuenta;
+  getDB().prepare("UPDATE settings SET publish_config = ? WHERE id = 1")
+    .run(JSON.stringify(pc));
+
+  registrarFallo({ breaker_failures: 3, breaker_cooldown_min: 60 }, 'Fallo A', 'A');
+  ok('el corte de A no afecta a B',
+    leerBreaker('A').failures === 1 && leerBreaker('B').failures === 0);
+  limpiarFallos('A');
+  ok('limpiar A conserva B sin cambios', leerBreaker('A').failures === 0 && leerBreaker('B').failures === 0);
+
+  const now = new Date();
+  const iso = now.toISOString();
+  const old = new Date(now.getTime() - 25 * 3600000).toISOString();
+  const db = getDB();
+  db.prepare("INSERT INTO publications (id, account_id) VALUES ('hist-a', 'A')").run();
+  db.prepare("INSERT INTO publications (id, account_id) VALUES ('hist-b', 'B')").run();
+  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at, account_id)
+              VALUES ('hist-a-published', 'hist-a', 'Grupo A', 'published', ?, 'A')`).run(iso);
+  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at, account_id)
+              VALUES ('hist-b-published', 'hist-b', 'Grupo B', 'published', ?, 'B')`).run(old);
+  db.prepare("UPDATE publication_queue SET updated_at = ? WHERE id = 'queue-cuenta-revisar'")
+    .run(old);
+  ok('el conteo diario se filtra por cuenta',
+    countPublishedToday('A') > countPublishedToday('B') && countPublishedToday('B') === 0);
+  ok('el último intento se filtra por cuenta',
+    lastAttemptInfo('A') >= new Date(iso).getTime()
+      && lastAttemptInfo('B') === new Date(old).getTime(),
+    JSON.stringify({ a: lastAttemptInfo('A'), b: lastAttemptInfo('B'), iso, old }));
 }
 
 console.log('\n4. la cuenta activa que publica cambia en caliente');

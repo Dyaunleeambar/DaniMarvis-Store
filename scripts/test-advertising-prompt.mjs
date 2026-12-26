@@ -31,12 +31,16 @@ const prompt = buildAdvertisingPrompt(product, {
 
 assert.match(prompt, /Producto: Lavadora Automática Estelectric 9KG/);
 assert.doesNotMatch(prompt, /Producto:.*\(MM\)/);
-assert.match(prompt, /Código proveedor: MM/);
+assert.match(prompt, /Código de proveedor obligatorio: MM\. Reproducirlo exactamente; no omitirlo ni sustituirlo/);
+assert.match(prompt, /imprime “MM” legible y pequeño arriba a la derecha, nunca junto al nombre/);
 assert.match(prompt, /Marca: Estelectric/);
 assert.match(prompt, /- Tipo: Lavadora automática de carga frontal/);
 assert.match(prompt, /- Motor Inverter/);
 assert.match(prompt, /7 primeros bullets, en orden/);
-assert.match(prompt, /columna izquierda bajo el título/);
+assert.match(prompt, /DOS columnas fijas, siempre lado a lado: bloque de bullets a la izquierda y producto a la derecha/);
+assert.match(prompt, /Centra verticalmente los bullets respecto al producto; nunca los pongas encima o debajo de él/);
+assert.match(prompt, /bullets pueden ocupar varias líneas, pero solo dentro de su columna/);
+assert.match(prompt, /no invadas ni superpongas el área del producto o el footer/);
 assert.match(prompt, /Resume cada uno al mínimo legible sin perder sentido/);
 assert.doesNotMatch(prompt, /Categoría:/);
 assert.match(prompt, /Precio exacto: \$350 USD/);
@@ -51,6 +55,10 @@ assert.match(prompt, /Línea 2: solo garantía, envío confirmado y “Producto 
 assert.doesNotMatch(prompt, /centrada entre título y precio/);
 assert.equal((prompt.match(/\$350 USD/g) || []).length, 1, 'el precio literal solo se incluye una vez en los datos del prompt');
 assert.match(prompt, /Sin rótulos del bloque de datos, CTA escrito, frases de compra, eslóganes/);
+assert.match(prompt, /Fondo gris grafito neutro dominante/);
+assert.match(prompt, /Acento ámbar tenue y pequeño, solo en una esquina superior/);
+assert.match(prompt, /sin luz naranja detrás ni debajo del producto/);
+assert.match(prompt, /Sin halos grandes, llamas, chispas/);
 
 assert.match(buildAdvertisingPrompt({ ...product, warranty: '' }), /Garantía de Calidad/);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'No tiene' }), /Garantía de Calidad/);
@@ -58,8 +66,15 @@ assert.match(buildAdvertisingPrompt({ ...product, warranty: 'No tiene garantía'
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'No tien' }), /Garantía de Calidad/);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'Garantía de 15 días' }), /Garantía de 15 días/);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: '2 meses', provider_name: 'Proveedor sin zona' }), /no incluir información de envío ni inventar destinos/);
-assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric (Doble Tina)' }), /Producto: Lavadora Estelectric \(Doble Tina\)/);
-assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric' }), /Sin código: no reservar espacio/);
+assert.match(buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric (Doble Tina) (MM)' }), /Producto: Lavadora Estelectric \(Doble Tina\)/);
+assert.throws(
+  () => buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric' }),
+  /debe terminar con el código de proveedor \(VL\), \(MM\), \(GE\) o \(MP\)/,
+);
+assert.throws(
+  () => buildAdvertisingPrompt({ ...product, name: 'Lavadora Estelectric (OTRO)' }),
+  /debe terminar con el código de proveedor/,
+);
 assert.match(buildAdvertisingPrompt({ ...product, status: 'active', availability_status: 'available', stock: 3 }), /Producto Nuevo\./);
 assert.match(buildAdvertisingPrompt({ ...product, warranty: 'Garantía: 15 días' }), /Garantía de 15 días/);
 assert.match(buildAdvertisingPrompt(product, { whatsappPhones: '' }), /\+53 53760493/);
@@ -78,7 +93,7 @@ const featureBlock = sevenFeaturesPrompt.match(/Características \(solo los 7 pr
 assert.equal((featureBlock.match(/^- /gm) || []).length, 7);
 assert.match(featureBlock, /Característica 7/);
 assert.doesNotMatch(featureBlock, /Característica [89]/);
-assert.ok(prompt.length < 3000, `El prompt de ejemplo debe mantenerse compacto (${prompt.length} caracteres)`);
+assert.ok(prompt.length < 3300, `El prompt de ejemplo debe mantenerse compacto (${prompt.length} caracteres)`);
 
 const wrappedFeaturePrompt = buildAdvertisingPrompt({
   ...product,

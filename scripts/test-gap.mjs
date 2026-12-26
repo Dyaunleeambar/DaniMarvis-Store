@@ -166,7 +166,8 @@ console.log('\n7. guardar desde Ajustes: el merge conserva la agenda\n');
 console.log('\n8. cableado y limpieza\n');
 {
   const cola = leer('../backend/lib/groupPublisher/cola.js');
-  ok('cada intento sortea con la config de la agenda', cola.includes('marcarIntentoAhora(agendaCfg)'));
+  ok('cada intento sortea con la config de la agenda y la cuenta',
+    cola.includes('marcarIntentoAhora(agendaCfg, cuenta)'));
   const sch = leer('../backend/lib/groupPublisher/schedulers.js');
   ok('el log y el estado de la agenda dicen el modo del gap', sch.includes('describirGap(cfg)') && sch.includes('gap_modo: cfg ? cfg.gap_modo : null'));
 

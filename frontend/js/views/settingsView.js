@@ -465,6 +465,35 @@ function renderPage(container, settings, categories, status) {
       </div>
 
       <div class="card" style="margin-top:16px">
+        <h3 style="margin:0 0 8px">Cambiar contraseña</h3>
+        <p style="margin:0 0 16px;font-size:.82rem;color:var(--text-secondary)">
+          Confirma tu contraseña actual y elige una nueva de al menos 8 caracteres.
+        </p>
+        <form id="change-password-form">
+          <div class="form-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+            <div class="form-group">
+              <label for="current-password">Contraseña actual</label>
+              <input id="current-password" name="current_password" type="password" class="form-control"
+                autocomplete="current-password" required />
+            </div>
+            <div class="form-group">
+              <label for="new-password">Nueva contraseña</label>
+              <input id="new-password" name="new_password" type="password" class="form-control"
+                autocomplete="new-password" minlength="8" maxlength="128" required />
+            </div>
+            <div class="form-group">
+              <label for="confirm-password">Confirmar nueva contraseña</label>
+              <input id="confirm-password" name="confirm_password" type="password" class="form-control"
+                autocomplete="new-password" minlength="8" maxlength="128" required />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn--primary">Actualizar contraseña</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card" style="margin-top:16px">
         <h3 style="margin:0 0 4px">Plantilla de publicación</h3>
         <p style="margin:0 0 16px;font-size:.82rem;color:var(--text-secondary)">
           Definí el formato del texto que se genera automáticamente. Usá los placeholders
@@ -873,6 +902,31 @@ function renderPage(container, settings, categories, status) {
       showToast('Tipo de cambio actualizado', 'success');
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('change-password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = new FormData(form);
+    const currentPassword = data.get('current_password');
+    const newPassword = data.get('new_password');
+    const confirmPassword = data.get('confirm_password');
+    if (newPassword !== confirmPassword) {
+      showToast('La confirmación no coincide con la nueva contraseña.', 'error');
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      form.reset();
+      showToast('Contraseña actualizada correctamente.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      button.disabled = false;
     }
   });
 

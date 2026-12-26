@@ -14,10 +14,10 @@ function startsWithBullet(text) {
 
 function extractCodeAndName(name) {
   const rawName = String(name || '').trim();
-  const match = rawName.match(/\s+\(([A-Z]{1,5})\)\s*$/u);
+  const match = rawName.match(/\s+\((VL|MM|GE|MP)\)\s*$/iu);
   return {
     displayName: match ? rawName.slice(0, match.index).trim() : rawName,
-    supplierCode: match ? match[1] : '',
+    supplierCode: match ? match[1].toUpperCase() : '',
   };
 }
 
@@ -97,6 +97,9 @@ export function buildAdvertisingPrompt(product, options = {}) {
   }
 
   const { displayName, supplierCode } = extractCodeAndName(product.name);
+  if (!supplierCode) {
+    throw new Error('El nombre del producto debe terminar con el código de proveedor (VL), (MM), (GE) o (MP) para generar el flyer.');
+  }
   const { brand, features } = extractProductData(product.description);
   const featureBlock = features.length
     ? features.map(feature => `- ${feature}`).join('\n')
@@ -110,9 +113,7 @@ Producto: ${displayName}
 ${brand ? `Marca: ${brand}\n` : ''}Características (solo los 7 primeros bullets, en orden):
 ${featureBlock}
 Precio exacto: ${formatPrice(product.price)}
-${supplierCode
-    ? `Código proveedor: ${supplierCode} (solo esquina superior derecha; nunca en el nombre).`
-    : 'Sin código de proveedor; omitirlo.'}
+Código de proveedor obligatorio: ${supplierCode}. Reproducirlo exactamente; no omitirlo ni sustituirlo.
 ${normalizeWarranty(product.warranty)}
 ${getShippingInstruction(product.provider_name)}
 Producto Nuevo.
@@ -122,18 +123,21 @@ ${contacts}
 DISEÑO:
 - Vertical 4:5; producto protagonista (40-55%). Conserva fielmente su forma, proporciones, materiales, colores, controles y accesorios reales.
 - Logo oficial intacto, sin recrearlo, arriba a la izquierda.
-- ${supplierCode ? `Código ${supplierCode} pequeño y sutil arriba a la derecha.` : 'Sin código: no reservar espacio.'}
+- OBLIGATORIO: imprime “${supplierCode}” legible y pequeño arriba a la derecha, nunca junto al nombre.
 - Nombre debajo del logo, en mayúsculas, condensado tipo Bebas Neue y cromado plateado (acabado solo para el nombre).
 - Usa solo los 7 primeros bullets, en orden. Resume cada uno al mínimo legible sin perder sentido ni cambiar nombres, cifras o unidades. Un icono lineal blanco por bullet; no inventes datos.
-- Coloca los bullets en una columna izquierda bajo el título, con espacio visible respecto al producto. Nunca cubras su silueta ni invadas el footer; no pongas el precio en esta columna.
+- Entre el título y el footer, compón DOS columnas fijas, siempre lado a lado: bloque de bullets a la izquierda y producto a la derecha. Centra verticalmente los bullets respecto al producto; nunca los pongas encima o debajo de él.
+- Los bullets pueden ocupar varias líneas, pero solo dentro de su columna. Conserva espacio visible entre columnas; no invadas ni superpongas el área del producto o el footer, y no pongas el precio en la columna de bullets.
 - REGLA CRÍTICA: el precio exacto aparece UNA SOLA VEZ en toda la imagen, únicamente en la primera línea del footer. No lo repitas junto al producto, encima del footer, en una etiqueta, sello, cartel ni otra zona.
 - Footer inferior con EXACTAMENTE 2 líneas horizontales. Línea 1: solo el precio, grande y dorado, a la izquierda; a la derecha, en la misma línea, icono blanco de WhatsApp y los 2 números apilados. Precio y CTA comparten esta línea.
 - Línea 2: solo garantía, envío confirmado y “Producto Nuevo”, en tres módulos compactos con iconos blancos y separadores finos. No repetir precio, icono de WhatsApp ni teléfonos en esta línea.
 - Sin rótulos del bloque de datos, CTA escrito, frases de compra, eslóganes ni texto junto al icono de WhatsApp. Mantén márgenes y aire; no satures.
 
 ESTILO:
-- Fondo carbón/grafito/negro, humo sutil y transición pared-suelo. Luz ámbar tenue ambiental detrás y bajo el producto; silueta bien separada.
-- Blanco para datos, dorado solo para el precio único del footer y naranja solo para la luz.
+- Fondo gris grafito neutro dominante, humo suave y transición pared-suelo; debe percibirse gris, no negro puro.
+- Acento ámbar tenue y pequeño, solo en una esquina superior. Resto en grises neutros; sin luz naranja detrás ni debajo del producto.
+- Sin halos grandes, llamas, chispas, niebla o degradados cálidos ni reflejos naranjas en el suelo. Conserva contraste y colores reales.
+- Blanco para datos; dorado solo para el precio. Naranja solo para el acento tenue.
 
 Verifica legibilidad y exactitud. No inventes precio, características, código, garantía, envío, contactos ni accesorios. “Producto Nuevo” siempre aparece. Sin sellos grandes ni cajas verdes de WhatsApp.`;
 }

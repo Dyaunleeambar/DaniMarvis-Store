@@ -304,4 +304,6 @@ export const api = {
 
   // Auth
   login: (username, password) => request('POST', '/login', { username, password }),
+  changePassword: (currentPassword, newPassword) =>
+    request('PUT', '/account/password', { current_password: currentPassword, new_password: newPassword }),
 };

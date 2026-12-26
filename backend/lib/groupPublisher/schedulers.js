@@ -2,7 +2,7 @@
 // disparador por fecha (uno por evento, sin cap ni franja). Cada uno con su
 // timer y su estado. No comparten nada entre sí.
 import { getDB } from '../../db/database.js';
-import { getCuentasConfig } from '../accountConfig.js';
+import { getCuentasConfig, getPublicationAccountId } from '../accountConfig.js';
 import { debugChromeReachable } from '../chromeLauncher.js';
 import { toIsoUtc } from './util.js';
 import { getAgendaConfig, getAutopublishConfig, getMasterConfig } from './config.js';
@@ -50,7 +50,15 @@ export function runSchedulerTick() {
     return lastTickResult;
   };
 
-  if (isRunning()) return skip('ya hay una corrida en curso');
+  let accountSettings;
+  let perPublication = false;
+  try {
+    accountSettings = getCuentasConfig();
+    perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
+  } catch (err) {
+    return skip(`config de cuentas ilegible: ${err.message.slice(0, 120)}`);
+  }
+  if (!perPublication && isRunning()) return skip('ya hay una corrida en curso');
 
   let cfg;
   try {
@@ -71,23 +79,53 @@ export function runSchedulerTick() {
   // Clave: NO arrancar la corrida "a ciegas". runGroupPublish() llama a
   // ensureDebugChrome({launch:true}) al principio, así que sin este chequeo el
   // worker abriría Chrome cada 5 minutos aunque no haya nada que publicar.
-  // pickForRun con auto=true ya aplica franja, cap diario, gap y cooldown.
-  let hayTrabajo = 0;
+  // pickForRun con auto=true ya aplica franja, cap diario y gap. En modo
+  // por_publicacion se evalúa una vez por cuenta para que A y B tengan límites
+  // independientes y puedan dispararse al mismo tiempo.
+  const cuentas = perPublication ? ['A', 'B'] : [null];
+  const ejecuciones = [];
   try {
-    hayTrabajo = pickForRun(cfg, { auto: true, force: false }).length;
+    for (const cuenta of cuentas) {
+      const trabajo = pickForRun(cfg, {
+        auto: true,
+        force: false,
+        ...(cuenta ? { accountId: cuenta, accountSettings } : {}),
+      });
+      if (!trabajo.length) continue;
+      const res = startGroupPublish({
+        auto: true,
+        origen: 'worker',
+        ...(cuenta ? { accountOverride: cuenta } : {}),
+      });
+      ejecuciones.push({ cuenta, trabajo, res });
+    }
   } catch (err) {
     return skip(`no se pudo evaluar la cola: ${err.message.slice(0, 120)}`);
   }
-  if (hayTrabajo === 0) return skip('no hay publicaciones vencidas');
 
-  const res = startGroupPublish({ auto: true, origen: 'worker' });
-  lastTickResult = res.accepted
-    ? { started: true, runId: res.runId, queued: hayTrabajo, at: lastTickAt }
-    : { skipped: true, reason: res.reason, at: lastTickAt };
-  if (res.accepted) {
-    console.log(`[publish] worker: corrida ${res.runId.slice(0, 8)} con ${hayTrabajo} pendiente(s)`);
-  } else {
-    console.log(`[publish] worker: se saltea el tick — ${res.reason}`);
+  const aceptadas = ejecuciones.filter(x => x.res.accepted);
+  if (!aceptadas.length) {
+    const saltada = ejecuciones.find(x => !x.res.accepted);
+    lastTickResult = saltada
+      ? { skipped: true, reason: saltada.res.reason, at: lastTickAt }
+      : { skipped: true, reason: 'no hay publicaciones vencidas', at: lastTickAt };
+    console.log(`[publish] worker: se saltea el tick — ${lastTickResult.reason}`);
+    return lastTickResult;
+  }
+
+  const queued = aceptadas.reduce((n, x) => n + x.trabajo.length, 0);
+  lastTickResult = {
+    started: true,
+    runId: aceptadas[0].res.runId,
+    runIds: aceptadas.map(x => x.res.runId),
+    queued,
+    at: lastTickAt,
+  };
+  for (const { cuenta, trabajo, res } of aceptadas) {
+    console.log(`[publish] worker: cuenta ${cuenta || 'actual'}, corrida ${res.runId.slice(0, 8)} con ${trabajo.length} pendiente(s)`);
+  }
+  for (const x of ejecuciones.filter(x => !x.res.accepted)) {
+    console.log(`[publish] worker: cuenta ${x.cuenta || 'actual'} se saltea — ${x.res.reason}`);
   }
   return lastTickResult;
 }
@@ -110,6 +148,14 @@ export async function groupPublishStatus() {
     current: currentRun
       ? { ...currentRun, elapsed_s: currentRun.startedMs ? Math.round((Date.now() - currentRun.startedMs) / 1000) : null }
       : null,
+    currentByAccount: {
+      A: getCurrentRun('A')
+        ? { ...getCurrentRun('A'), elapsed_s: getCurrentRun('A').startedMs ? Math.round((Date.now() - getCurrentRun('A').startedMs) / 1000) : null }
+        : null,
+      B: getCurrentRun('B')
+        ? { ...getCurrentRun('B'), elapsed_s: getCurrentRun('B').startedMs ? Math.round((Date.now() - getCurrentRun('B').startedMs) / 1000) : null }
+        : null,
+    },
     lastResult: getLastResult(),
     scheduler: schedulerState(),
   };
@@ -305,6 +351,7 @@ export function agendaSchedulerState() {
   // la UI muestra lo mismo que cuando no hay nada vencido: nada. Y "no está
   // publicando" sin motivo es justo lo que hace que un usuario lo toque todo.
   let limites = {};
+  let limitesPorCuenta = null;
   try {
     const decision = decisionActual(cfg || getAgendaConfig());
     limites = {
@@ -322,6 +369,24 @@ export function agendaSchedulerState() {
     };
   } catch { /* la BD puede no estar lista */ }
 
+  try {
+    const cuentas = getCuentasConfig();
+    if (String(cuentas.modo || '').toLowerCase() === 'por_publicacion') {
+      limitesPorCuenta = {};
+      for (const cuenta of ['A', 'B']) {
+        const decision = decisionActual(cfg || getAgendaConfig(), Date.now(), cuenta);
+        limitesPorCuenta[cuenta] = {
+          decision: decision.codigo,
+          motivo: decision.motivo,
+          corte_hasta: decision.codigo === 'breaker'
+            ? toIsoUtc(new Date(leerBreaker(cuenta).until))
+            : null,
+          intentos_ultima_hora: decision.intentosHora,
+        };
+      }
+    }
+  } catch { /* la BD puede no estar lista */ }
+
   return {
     active: Boolean(agendaTimer),
     auto: cfg ? cfg.auto : null,
@@ -337,6 +402,7 @@ export function agendaSchedulerState() {
     next_tick: nextAgendaTickAt,
     last_tick_result: lastAgendaResult,
     limites,
+    ...(limitesPorCuenta ? { limites_por_cuenta: limitesPorCuenta } : {}),
   };
 }
 
@@ -373,7 +439,15 @@ export function runAgendaTick() {
     return lastAgendaResult;
   };
 
-  if (isRunning()) return skip('ya hay una corrida en curso', 'ocupado');
+  let accountSettings;
+  let perPublication = false;
+  try {
+    accountSettings = getCuentasConfig();
+    perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
+  } catch (err) {
+    return skip(`config de cuentas ilegible: ${err.message.slice(0, 120)}`);
+  }
+  if (!perPublication && isRunning()) return skip('ya hay una corrida en curso', 'ocupado');
 
   let cfg;
   try { cfg = getAgendaConfig(); }
@@ -417,10 +491,11 @@ export function runAgendaTick() {
   // y por eso escribe: aparta lo que ya salió y recién después se ve si toca
   // publicar. Si fuera al revés, un tick frenado por el gap dejaría pasar
   // duplicados para el siguiente, y en 15 minutos se acumulaban 4.
-  const accountSettings = getCuentasConfig();
   const candidatosConCuenta = publicables.map(c => ({
     ...c,
-    dedupe_account_id: getNextPublishAccountId(c.account_id, accountSettings),
+    dedupe_account_id: perPublication
+      ? getPublicationAccountId(c.account_id, accountSettings)
+      : getNextPublishAccountId(c.account_id, accountSettings),
   }));
   const dup = marcarDuplicados(candidatosConCuenta, cfg);
   if (dup.omitidos) {
@@ -439,55 +514,73 @@ export function runAgendaTick() {
   // (190 destinos) eso son ~17 publicaciones por hora hasta que Facebook dejó de
   // aceptarlas en silencio. Ahora se decide una vez por tick y se pasa UN
   // destino, como mucho.
-  const decision = decisionActual(cfg);
-  const cuantos = cuantosPorTick({ decision });
-  if (cuantos === 0) {
+  const cuentas = perPublication ? ['A', 'B'] : [null];
+  const ejecuciones = [];
+  const decisiones = [];
+  const ahora = Date.now();
+  for (const cuenta of cuentas) {
+    const candidatosCuenta = cuenta
+      ? trasDup.filter(c => getPublicationAccountId(c.account_id, accountSettings) === cuenta)
+      : trasDup;
+    if (!candidatosCuenta.length) continue;
+
+    const decision = decisionActual(cfg, ahora, cuenta);
+    const cuantos = cuantosPorTick({ decision });
+    decisiones.push({ cuenta, decision, pendientes: candidatosCuenta.length });
+    if (cuantos === 0) {
+      logSaltoAgenda(decision.codigo, decision.motivo,
+        `${candidatosCuenta.length} pendiente(s)${cuenta ? ` de cuenta ${cuenta}` : ''}`);
+      continue;
+    }
+    const elegidas = candidatosCuenta.slice(0, cuantos);
+    const res = startGroupPublish({
+      ids: elegidas.map(c => c.id),
+      auto: false,
+      origen: 'agenda',
+      ...(cuenta ? { accountOverride: cuenta } : {}),
+    });
+    ejecuciones.push({ cuenta, elegidas, decision, res });
+  }
+
+  const aceptadas = ejecuciones.filter(x => x.res.accepted);
+  const elegidasTotal = aceptadas.reduce((n, x) => n + x.elegidas.length, 0);
+  if (!aceptadas.length) {
+    const primeraDecision = decisiones.find(x => x.decision.codigo !== 'ok');
+    const resSaltada = ejecuciones.find(x => !x.res.accepted);
     lastAgendaResult = {
       skipped: true,
-      reason: decision.motivo,
-      motivo: decision.codigo,
+      reason: resSaltada?.res.reason || primeraDecision?.decision.motivo || 'no hay cuentas con trabajo',
+      motivo: primeraDecision?.decision.codigo || 'sin_trabajo',
       at: lastAgendaTickAt,
       pendientes: trasDup.length,
     };
-    // El freno dejó pasar cero destinos. Va al log porque es la línea que
-    // explica un post que no salió a su hora, y `pendientes` es lo que dice
-    // cuánta cola se está atrasando mientras tanto.
-    logSaltoAgenda(decision.codigo, decision.motivo, `${trasDup.length} pendiente(s)`);
+    if (resSaltada) console.log(`[agenda] tick saltado — ${resSaltada.res.reason}`);
     return lastAgendaResult;
   }
-  const elegidas = trasDup.slice(0, cuantos);
 
-  // `ids` explícitos: runGroupPublish() los filtra directo sobre dueCandidates()
-  // y se salta pickForRun(), o sea que no pasa por cap/franja/gap/cooldown del
-  // worker. Por eso los límites de arriba son los únicos que protegen este camino.
-  const res = startGroupPublish({ ids: elegidas.map(c => c.id), auto: false, origen: 'agenda' });
-  lastAgendaResult = res.accepted
-    ? {
-      started: true, runId: res.runId, queued: elegidas.length, at: lastAgendaTickAt,
-      quarantined: descartados, duplicados: dup.omitidos,
-      pendientes: trasDup.length - elegidas.length,
-      proximo_min_gap: cfg.min_gap_min,
-      gap: describirGap(cfg),
-    }
-    : { skipped: true, reason: res.reason, at: lastAgendaTickAt };
-
-  if (res.accepted) {
-    // Se limpia la firma del salto anterior: si el próximo tick vuelve a frenarse
-    // por el MISMO motivo, tiene que volver a aparecer en el log. Sin esto, un
-    // freno que se alterna con publicaciones se leería como uno solo y se
-    // perderían las pausas.
-    ultimoSaltoAgenda = null;
-    console.log(`[agenda] vencidas: ${elegidas.length} de ${trasDup.length} (corrida ${res.runId.slice(0, 8)}) — gap ${describirGap(cfg)}, tope ${cfg.max_per_hour}/h`);
-    // Por qué se pudo publicar AHORA y no en el tick anterior. Antes el log decía
-    // solo "vencidas: 1 de 4", y sin el motivo no había forma de distinguir un
-    // tick que obeyed el freno de uno que lo pasó por alto.
+  ultimoSaltoAgenda = null;
+  lastAgendaResult = {
+    started: true,
+    runId: aceptadas[0].res.runId,
+    runIds: aceptadas.map(x => x.res.runId),
+    queued: elegidasTotal,
+    at: lastAgendaTickAt,
+    quarantined: descartados,
+    duplicados: dup.omitidos,
+    pendientes: trasDup.length - elegidasTotal,
+    proximo_min_gap: cfg.min_gap_min,
+    gap: describirGap(cfg),
+  };
+  for (const { cuenta, elegidas, decision, res } of aceptadas) {
+    console.log(`[agenda] vencidas: ${elegidas.length} (cuenta ${cuenta || 'actual'}, corrida ${res.runId.slice(0, 8)}) — gap ${describirGap(cfg)}, tope ${cfg.max_per_hour}/h`);
     for (const c of elegidas) {
       console.log(`[agenda] ELEGIDO destino=${c.id.slice(0, 8)} prog=${c.scheduled_at}`
-        + ` grupo="${(c.group_name || '?').slice(0, 46)}" motivo=${decision.codigo} (${decision.motivo})`
+        + ` cuenta=${cuenta || 'actual'} grupo="${(c.group_name || '?').slice(0, 46)}" motivo=${decision.codigo} (${decision.motivo})`
         + ` intentos_ultima_hora=${decision.intentosHora}/${cfg.max_per_hour}`);
     }
-  } else {
-    console.log(`[agenda] tick saltado — ${res.reason}`);
+  }
+  for (const x of ejecuciones.filter(x => !x.res.accepted)) {
+    console.log(`[agenda] tick saltado cuenta ${x.cuenta || 'actual'} — ${x.res.reason}`);
   }
   return lastAgendaResult;
 }

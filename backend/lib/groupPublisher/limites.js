@@ -12,12 +12,13 @@ import { attemptTimesSince, countAttemptsSince, lastAttemptInfo, lastAttemptGapM
 // ritmo y, cuando algo sale mal, frenar en vez de seguir insistiendo.
 
 /** Estado del corte automático. Vive en la config para sobrevivir reinicios. */
-export function leerBreaker() {
+export function leerBreaker(accountId = null) {
   try {
     const db = getDB();
     const row = db.prepare('SELECT publish_config FROM settings WHERE id = 1').get();
     const pc = JSON.parse(row?.publish_config || '{}');
-    const b = pc._breaker;
+    const cuenta = cuentaValida(accountId);
+    const b = cuenta ? pc._breakerPorCuenta?.[cuenta] : pc._breaker;
     if (!b || typeof b !== 'object') return { failures: 0, until: 0, reason: '' };
     return {
       failures: Number(b.failures) || 0,
@@ -31,12 +32,17 @@ export function leerBreaker() {
   }
 }
 
-function escribirBreaker(b) {
+function escribirBreaker(b, accountId = null) {
   try {
     const db = getDB();
     const row = db.prepare('SELECT publish_config FROM settings WHERE id = 1').get();
     const pc = JSON.parse(row?.publish_config || '{}');
-    pc._breaker = b;
+    const cuenta = cuentaValida(accountId);
+    if (cuenta) {
+      pc._breakerPorCuenta = { ...(pc._breakerPorCuenta || {}), [cuenta]: b };
+    } else {
+      pc._breaker = b;
+    }
     // Va arriba del todo de publish_config y no adentro de `agenda` a propósito:
     // al guardar la config desde la UI, `agenda` se reemplaza entero (merge
     // raso), así que un estado guardado adentro se perdería en cada guardado.
@@ -55,15 +61,21 @@ function escribirBreaker(b) {
  * Sobrevive a reinicios, que es lo que importa: si se perdiera, el primer post
  * después de apagar el panel se saltaría el gap sin que nadie lo notara.
  */
-export function marcarIntentoAhora(cfg = null) {
+export function marcarIntentoAhora(cfg = null, accountId = null) {
   try {
     const db = getDB();
     const row = db.prepare('SELECT publish_config FROM settings WHERE id = 1').get();
     const pc = JSON.parse(row?.publish_config || '{}');
-    pc._ultimoIntento = { at: toIsoUtc(new Date()), ms: Date.now() };
+    const cuenta = cuentaValida(accountId);
+    const marca = { at: toIsoUtc(new Date()), ms: Date.now() };
     // En modo 'rango' se sortea ACÁ, una vez por publicación, y se guarda en la marca.
     const gapMs = sortearGapMs(cfg);
-    if (gapMs) pc._ultimoIntento.gap_ms = gapMs;
+    if (gapMs) marca.gap_ms = gapMs;
+    if (cuenta) {
+      pc._ultimoIntentoPorCuenta = { ...(pc._ultimoIntentoPorCuenta || {}), [cuenta]: marca };
+    } else {
+      pc._ultimoIntento = marca;
+    }
     db.prepare("UPDATE settings SET publish_config = ?, updated_at = datetime('now') WHERE id = 1")
       .run(JSON.stringify(pc));
   } catch (err) {
@@ -74,26 +86,26 @@ export function marcarIntentoAhora(cfg = null) {
 }
 
 /** Suma un fallo. Al llegar al tope, pausa el disparador un rato. */
-export function registrarFallo(cfg, mensaje) {
-  const prev = leerBreaker();
+export function registrarFallo(cfg, mensaje, accountId = null) {
+  const prev = leerBreaker(accountId);
   const failures = (prev.failures || 0) + 1;
   const tope = Math.max(1, Number(cfg?.breaker_failures) || DEFAULT_AGENDA.breaker_failures);
   if (failures < tope) {
-    escribirBreaker({ ...prev, failures });
+    escribirBreaker({ ...prev, failures }, accountId);
     return { paused: false, failures };
   }
   const minutos = Math.max(5, Number(cfg?.breaker_cooldown_min) || DEFAULT_AGENDA.breaker_cooldown_min);
   const until = Date.now() + minutos * 60000;
-  escribirBreaker({ failures: 0, fallos: failures, until, reason: String(mensaje || '').slice(0, 160), at: toIsoUtc(new Date()) });
+  escribirBreaker({ failures: 0, fallos: failures, until, reason: String(mensaje || '').slice(0, 160), at: toIsoUtc(new Date()) }, accountId);
   console.error(`[agenda] CORTE AUTOMÁTICO: ${failures} fallos seguidos. Pausa ${minutos} min. Último: ${String(mensaje || '').slice(0, 120)}`);
   return { paused: true, failures, until };
 }
 
 /** Un acierto limpia la cuenta de fallos seguidos: el canal vuelve a estar bien. */
-export function limpiarFallos() {
-  const prev = leerBreaker();
+export function limpiarFallos(accountId = null) {
+  const prev = leerBreaker(accountId);
   if (!prev.failures) return;
-  escribirBreaker({ ...prev, failures: 0 });
+  escribirBreaker({ ...prev, failures: 0 }, accountId);
 }
 
 // ----------------------------------------------------------- gap por rango ---
@@ -266,7 +278,8 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
   const desde = new Date(ahoraMs - horas * 3600000).toISOString();
   const desdeSql = desde.replace('T', ' ');
   const yaSalieron = db.prepare(`
-    SELECT pq.group_name, pq.account_id,
+    SELECT pq.group_name,
+           COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) AS account_id,
            COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto, pq.published_at
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
@@ -280,7 +293,8 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
   // es preferible un falso duplicado evitado que dos posts iguales en el grupo.
   // Se usa `updated_at` porque `published_at` es NULL en estas filas.
   const posibles = db.prepare(`
-    SELECT pq.group_name, pq.account_id,
+    SELECT pq.group_name,
+           COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) AS account_id,
            COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto,
            pq.updated_at AS published_at
     FROM publication_queue pq
@@ -293,13 +307,11 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
 
   const vistos = new Map();
   const vistosPorCuenta = new Map();
-  const vistosSinCuenta = new Map();
   for (const r of yaSalieron) {
     const k = claveDuplicado(r.group_name, r.texto);
     guardarMasReciente(vistos, k, r);
     const cuenta = cuentaValida(r.account_id);
     if (cuenta) guardarMasReciente(vistosPorCuenta, `${cuenta}\u0001${k}`, r);
-    else guardarMasReciente(vistosSinCuenta, k, r);
   }
 
   const omitidos = [];
@@ -308,9 +320,7 @@ export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
     if (!String(texto).trim()) continue;
     const k = claveDuplicado(c.group_name, texto);
     const cuenta = cuentaValida(c.dedupe_account_id ?? c.account_id);
-    const prev = cuenta
-      ? vistosPorCuenta.get(`${cuenta}\u0001${k}`) || vistosSinCuenta.get(k)
-      : vistos.get(k);
+    const prev = cuenta ? vistosPorCuenta.get(`${cuenta}\u0001${k}`) : vistos.get(k);
     if (!prev) continue;
     const cuando = fechaMs(prev.published_at);
     const haceMin = Number.isNaN(cuando) ? null : Math.round((ahoraMs - cuando) / 60000);
@@ -354,16 +364,17 @@ export function marcarDuplicados(candidatos, cfg, ahoraMs = Date.now()) {
  * Lee el estado que necesita `evaluarLimites` desde la base y devuelve la
  * decisión del disparador con cuántos intentos hubo en la última hora.
  */
-export function decisionActual(cfg, nowMs = Date.now()) {
-  const intentosHora = countAttemptsSince(nowMs - 3600000);
+export function decisionActual(cfg, nowMs = Date.now(), accountId = null) {
+  const cuenta = cuentaValida(accountId);
+  const intentosHora = countAttemptsSince(nowMs - 3600000, cuenta);
   const decision = evaluarLimites({
     cfg,
     nowMs,
-    lastAttemptMs: lastAttemptInfo(),
-    gapMsGuardado: cfg?.gap_modo === 'rango' ? lastAttemptGapMs() : null,
+    lastAttemptMs: lastAttemptInfo(cuenta),
+    gapMsGuardado: cfg?.gap_modo === 'rango' ? lastAttemptGapMs(cuenta) : null,
     intentosHora,
-    intentosTiempos: attemptTimesSince(nowMs - 3600000),
-    breaker: leerBreaker(),
+    intentosTiempos: attemptTimesSince(nowMs - 3600000, cuenta),
+    breaker: leerBreaker(cuenta),
   });
   return { ...decision, intentosHora };
 }

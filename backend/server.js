@@ -33,6 +33,7 @@ import rankingsRouter from './routes/rankingsRouter.js';
 import pubQueueRouter from './routes/pubQueue.js';
 import pageRoutinesRouter from './routes/pageRoutines.js';
 import availabilityUpdateRouter from './routes/availabilityUpdate.js';
+import accountRouter from './routes/account.js';
 import {
   startPageRoutineWorker,
   stopPageRoutineWorker,
@@ -117,6 +118,7 @@ app.use('/api/coordination', coordinationRouter);
 
 app.use('/api', authMiddleware);
 
+app.use('/api/account', accountRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/catalog', catalogRouter);
 app.use('/api/providers', providersRouter);

@@ -191,6 +191,8 @@ El servidor arranca en `http://localhost:3456`. La base de datos SQLite se crea 
 |---------|-----------|-----|
 | `admin` | `admin123` | Administrador |
 
+Por seguridad, cambia la contraseña inicial desde **Configuración → Cambiar contraseña**. La nueva contraseña debe tener entre 8 y 128 caracteres y se solicita la contraseña actual para confirmar el cambio.
+
 ---
 
 ## Variables de entorno
@@ -363,6 +365,9 @@ Todas las rutas API están bajo el prefijo `/api/`.
 POST /api/login
 Body: { "username": "admin", "password": "admin123" }
 Response: { "user": {...}, "token": "..." }
+
+PUT /api/account/password (requiere Bearer token)
+Body: { "current_password": "...", "new_password": "..." }
 ```
 
 ### Productos
@@ -1078,7 +1083,7 @@ Defaults por cuenta (`backend/lib/accountConfig.js`, `ACCOUNT_DEFAULTS`):
 
 La cuenta activa se ve en `GET /api/status` (`account`, `label`, `cuentas[]`, `modo`) y en los modales de **Distribuir en el día** y **Duplicar día a otro** (rótulo "Cuenta …").
 
-En modo **por publicación**, el selector del Planificador asigna la cuenta al evento completo; todos sus destinos, la publicación manual y los reintentos normales conservan esa cuenta. Si una corrida automática encuentra eventos asignados a A y B, procesa solo los de una cuenta y deja los demás para los siguientes ticks. La asignación se persiste en `publications.account_id` y también se conserva al duplicar un evento. El reintento especial de propagación de lotes fallidos mantiene su comportamiento: usa la cuenta alternativa.
+En modo **por publicación**, el selector del Planificador asigna la cuenta al evento completo; todos sus destinos, la publicación manual y los reintentos normales conservan esa cuenta. El disparador por fecha y el worker automático evalúan A y B por separado: si ambas tienen trabajo vencido a la misma hora, pueden iniciar dos corridas simultáneas, una por cuenta. Gap, tope por hora, corte automático y conteo diario son independientes por cuenta. Dentro de una misma cuenta sigue existiendo una sola corrida activa. La asignación se persiste en `publications.account_id` y también se conserva al duplicar un evento. El reintento especial de propagación de lotes fallidos mantiene su comportamiento: usa la cuenta alternativa.
 
 **La app NO inicia sesión en Facebook.** El login (usuario, contraseña, 2FA, captcha) lo hace el usuario a mano una vez por cuenta; automatizarlo viola los términos de Facebook y es lo que dispara bloqueos. Lo que la app sí hace:
 
@@ -1153,11 +1158,11 @@ Estos son los de `DEFAULT_AGENDA` en `backend/lib/groupPublisher.js`, y son **ot
 | `tick_min` | `1` | Cada cuánto mira los vencidos |
 | `catchup_hours` | `24` | Vencido hace más que esto **no** se recupera solo |
 | `min_gap_min` | `5` | Separación mínima, medida **de inicio a inicio** (en modo `rango`, el mínimo del rango) |
-| `gap_modo` | `fijo` | `fijo` = siempre `min_gap_min`; `rango` = un valor al azar entre `min_gap_min` y `gap_max_min`, sorteado **una vez por publicación** y guardado en `_ultimoIntento.gap_ms` |
+| `gap_modo` | `fijo` | `fijo` = siempre `min_gap_min`; `rango` = un valor al azar entre `min_gap_min` y `gap_max_min`, sorteado **una vez por publicación** y guardado por cuenta en `_ultimoIntentoPorCuenta.<A|B>.gap_ms` |
 | `gap_max_min` | `5` | Máximo del rango (solo en modo `rango`); nunca menor que `min_gap_min`. Se edita en Ajustes > Tiempos |
 | `max_per_hour` | `12` | Tope duro por hora |
 | `grupos_por_post` | `9` | Cuántos grupos se tildan por publicación (el "lote") |
-| `dedupe_hours` | `6` | Ventana anti-duplicados por cuenta y grupo; Ajustes acepta horas o minutos (`0` = desactivada). El historial anterior sin cuenta se considera común a A y B hasta que expire la ventana. |
+| `dedupe_hours` | `6` | Ventana anti-duplicados por cuenta y grupo; Ajustes acepta horas o minutos (`0` = desactivada). Si falta la cuenta en la cola, se intenta inferir desde la publicación; el historial aún sin cuenta no bloquea una cuenta conocida. |
 | `breaker_failures` | `3` | Fallos **consecutivos** que pausan el disparador |
 | `breaker_cooldown_min` | `60` | Cuánto dura esa pausa |
 
@@ -1303,7 +1308,7 @@ El resultado de cada corrida incluye un flag que dice por qué falló:
 | `gap_modo` | `fijo` | `fijo` = siempre `min_gap_min`; `rango` = valor aleatorio entre min y max |
 | `max_per_hour` | `12` | Tope duro por hora |
 | `grupos_por_post` | `9` | Cuántos grupos se tildan por publicación (el "lote") |
-| `dedupe_hours` | `6` | Ventana para no repetir texto por cuenta y grupo; se puede configurar en horas o minutos. El historial anterior sin cuenta se considera común a A y B hasta que expire la ventana. |
+| `dedupe_hours` | `6` | Ventana para no repetir texto por cuenta y grupo; se puede configurar en horas o minutos. Si falta la cuenta en la cola, se intenta inferir desde la publicación; el historial aún sin cuenta no bloquea una cuenta conocida. |
 | `breaker_failures` | `3` | Fallos consecutivos que pausan el disparador |
 | `breaker_cooldown_min` | `60` | Cuánto dura esa pausa |
 
@@ -1501,6 +1506,8 @@ Actualiza el valor de 1 USD en moneda nacional (MN). Se refleja en dashboard, ve
 Panel → Exportaciones → Imágenes
 ```
 Selecciona los productos que quieras (ninguno viene marcado inicialmente), revisa la vista previa y descarga imágenes individuales o un ZIP. El diseño Gestores y su fondo son fijos; puedes configurar los teléfonos de contacto.
+
+El prompt publicitario copiable para modelos de IA pide un fondo predominantemente gris grafito y limita los acentos ámbar a una pequeña esquina superior, evitando halos o reflejos naranjas extensos. Exige una composición central en dos columnas: bullets a la izquierda, producto a la derecha, ambos en la misma franja y centrados verticalmente. Los bullets pueden ocupar varias líneas, pero deben permanecer dentro de su columna y sin invadir el producto. También exige que el nombre del producto incluya un código de proveedor válido (`VL`, `MM`, `GE` o `MP`); sin ese sufijo no genera el prompt, para no producir flyers sin identificar.
 
 ### 5. Generar reportes PDF
 ```

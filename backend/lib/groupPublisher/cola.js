@@ -21,7 +21,9 @@ import { classifyFailure, shouldAutoRetry, notaLote, notaDiagnostico, spawnPoste
 // no mezclar imágenes ni dejar temporales en la de A.
 const UPLOADS_DIR = getUploadsDir();
 
-let running = false;
+const runningAccounts = new Set();
+const currentRuns = new Map();
+const lastResults = new Map();
 let lastResult = null;
 // Progreso en vivo de la corrida en curso. Las rutas ya no esperan al run (el
 // poster tiene --max-seconds=600 y entre posts hay 45-135s de separación), así
@@ -146,7 +148,7 @@ export function pickForRun(cfg, { auto, force, accountId = null, accountSettings
     .filter(c => resolveGroupUrl(c))
     .filter(c => !accountId || getPublicationAccountId(c.account_id, accountSettings) === accountId);
   const rows = [];
-  const todayCount = countPublishedToday();
+  const todayCount = countPublishedToday(accountId);
 
   for (const c of candidates) {
     if (rows.length >= (auto ? cfg.worker_batch : 30)) break;
@@ -166,7 +168,7 @@ export function pickForRun(cfg, { auto, force, accountId = null, accountSettings
     // el gap deja de existir justo cuando más hace falta. `lastAttemptInfo()`
     // ya incluye los `published_at`, así que sustituye al otro.
     if (auto && !force) {
-      const ultimo = lastAttemptInfo();
+      const ultimo = lastAttemptInfo(accountId);
       if (ultimo !== null && now - ultimo < cfg.min_gap_min * 60000) continue;
     }
 
@@ -343,7 +345,7 @@ export function getNextPublishAccountId(publicationAccountId = null, accountSett
  */
 async function runGroupPublish({
   runId = null, auto = false, force = false, ids = [], mode = null, debug = false,
-  runNow = false, origen = 'manual', accountOverride = null,
+  runNow = false, origen = 'manual', accountOverride = null, accountId = null,
 } = {}) {
   const cfg = getAutopublishConfig();
   // El lote va en el reloj de agenda, no en el worker con límites. `grupos_por_post`
@@ -354,19 +356,20 @@ async function runGroupPublish({
   const startedAt = toIsoUtc(new Date()).slice(0, 19);
   const accountSettings = getCuentasConfig();
   const perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
-  const accountSeed = (ids && ids.length)
-    ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id) && resolveGroupUrl(c))
-    : dueCandidates().filter(c => resolveGroupUrl(c));
+  const cuenta = ['A', 'B'].includes(String(accountId || '').toUpperCase())
+    ? String(accountId).toUpperCase()
+    : 'A';
   const override = String(accountOverride || '').toUpperCase();
-  const cuenta = ['A', 'B'].includes(override)
-    ? override
-    : getNextPublishAccountId(accountSeed[0]?.account_id, accountSettings);
   // Cuenta que va a publicar esta corrida: fija el suyo ANTES de cualquier uso
   // para que spawnPoster, chromeLauncher y /api/status hablen todos de la misma.
   ultimaCuenta = cuenta;
   setCuentaActiva(cuenta);
   const acc = getAccountConfig(cuenta);
-  currentRun = {
+  const runState = currentRuns.get(cuenta);
+  if (!runState || runState.runId !== runId) {
+    throw new Error(`No se encontró el estado de la corrida ${runId} para la cuenta ${cuenta}`);
+  }
+  Object.assign(runState, {
     runId, started: startedAt, startedMs: Date.now(), finished: null,
     phase: 'starting', total: 0, done: 0, ok: 0, errors: 0,
     current_group: null, mode: effectiveMode, results: [],
@@ -377,15 +380,15 @@ async function runGroupPublish({
     // `origen` viene del `startGroupPublish` y hay que reusarlo acá: este objeto
     // REEMPLAZA al que arma ahí, y sin copiarlo el log de cierre salía con
     // `origen=?` justo cuando sí importaba (lo detectó una corrida real).
-    origen: currentRun && currentRun.origen ? currentRun.origen : 'manual',
-  };
+    origen: runState.origen || origen,
+  });
 
   try {
     // Garantiza Chrome con debugging remoto y el perfil de ESTA cuenta ANTES de
     // publicar. Se le pasa el puerto/perfil/proxy explícitos: sin eso siempre
     // apuntaría al 9222 del perfil de A. Si el puerto ya responde no se toca
     // nada (no interfiere con el Chrome del usuario ni con el scraper).
-    currentRun.phase = 'starting_chrome';
+    runState.phase = 'starting_chrome';
     // Se verifica que la sesión abierta sea la del perfil configurado para esta
     // cuenta (si se configuró uno). Informativo: si no coincide, se avisa en el
     // log y en la UI, pero NO se aborta la corrida.
@@ -398,19 +401,22 @@ async function runGroupPublish({
     if (!chrome.ok) {
       const r = { ok: false, error: `Chrome no disponible para ${acc.label} (${chrome.error || chrome.status}). Se necesita Chrome con --remote-debugging-port=${acc.debugPort}, perfil ${acc.profileDir} y la sesión de Facebook abierta en ese perfil.`, noBrowser: true, started: startedAt };
       lastResult = r;
-      currentRun.phase = 'error';
-      currentRun.noBrowser = true;
-      currentRun.error = r.error;
-      currentRun.finished = toIsoUtc(new Date()).slice(0, 19);
-      logFinCorrida(r);
+      lastResults.set(cuenta, r);
+      runState.phase = 'error';
+      runState.noBrowser = true;
+      runState.error = r.error;
+      runState.finished = toIsoUtc(new Date()).slice(0, 19);
+      logFinCorrida(r, runState);
       return r;
     }
     // Resultado de la verificación de perfil: la UI lo usa para avisar si la
     // sesión de la cuenta no es la configurada (o si no hay sesión).
-    if (chrome.profile) currentRun.account_profile_check = chrome.profile;
+    if (chrome.profile) runState.account_profile_check = chrome.profile;
 
-    currentRun.phase = 'picking';
-    const accountFilter = perPublication && !['A', 'B'].includes(override) ? cuenta : null;
+    runState.phase = 'picking';
+    const accountFilter = perPublication && ((!ids || !ids.length) || !['A', 'B'].includes(override))
+      ? cuenta
+      : null;
     const candidates = (ids && ids.length)
       ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id))
       : null;
@@ -421,32 +427,35 @@ async function runGroupPublish({
     if (items.length === 0) {
       const r = { ok: true, processed: 0, message: 'No hay publicaciones vencidas para publicar ahora.', reason: !auto ? 'na' : (withinHoursWindow(cfg) ? 'fuera de franja o sin vencidas' : 'fuera de franja horaria'), started: startedAt };
       lastResult = r;
-      currentRun.phase = 'empty';
-      currentRun.finished = toIsoUtc(new Date()).slice(0, 19);
-      logFinCorrida(r);
+      lastResults.set(cuenta, r);
+      runState.phase = 'empty';
+      runState.finished = toIsoUtc(new Date()).slice(0, 19);
+      logFinCorrida(r, runState);
       return r;
     }
 
-    currentRun.total = items.length;
-    currentRun.phase = 'publishing';
-    // Candado de turno (A/B): solo una cuenta publica a la vez. A lo pide local;
-    // B lo pide por HTTP al coordinador. `claimTurn` renueva el lease cuando ya
-    // es nuestro (heartbeat). Si lo tiene la otra cuenta, esta corrida se aborta
-    // SIN tocar la cola: se reintenta en el próximo tick, cuando la otra libere.
+    runState.total = items.length;
+    runState.phase = 'publishing';
+    // Candado de turno (A/B): en modos globales solo una cuenta publica a la
+    // vez. En `por_publicacion`, A y B son corridas independientes y no compiten
+    // por este candado; el bloqueo interno sigue siendo por cuenta.
     const accountId = acc.id;
-    let turno;
-    try {
-      turno = await claimTurn(accountId);
-    } catch (err) {
-      turno = { ok: false, error: `no se pudo consultar el turno (${err.message})` };
-    }
-    if (!turno.ok) {
-      const r = { ok: true, processed: 0, message: `Turno ocupado por ${turno.owner || 'la otra cuenta'}${turno.retry_min ? ` (~${turno.retry_min} min)` : ''}: se espera para no publicar en simultáneo.`, reason: 'turno', started: startedAt };
-      lastResult = r;
-      currentRun.phase = 'waiting_turn';
-      currentRun.finished = toIsoUtc(new Date()).slice(0, 19);
-      logFinCorrida(r);
-      return r;
+    let turno = { ok: true };
+    if (!perPublication) {
+      try {
+        turno = await claimTurn(accountId);
+      } catch (err) {
+        turno = { ok: false, error: `no se pudo consultar el turno (${err.message})` };
+      }
+      if (!turno.ok) {
+        const r = { ok: true, processed: 0, message: `Turno ocupado por ${turno.owner || 'la otra cuenta'}${turno.retry_min ? ` (~${turno.retry_min} min)` : ''}: se espera para no publicar en simultáneo.`, reason: 'turno', started: startedAt };
+        lastResult = r;
+        lastResults.set(cuenta, r);
+        runState.phase = 'waiting_turn';
+        runState.finished = toIsoUtc(new Date()).slice(0, 19);
+        logFinCorrida(r, runState);
+        return r;
+      }
     }
     const results = [];
     const temps = [];
@@ -458,10 +467,10 @@ async function runGroupPublish({
         pausedByMaster = true;
         break;
       }
-      currentRun.current_group = item.group_name;
+      runState.current_group = item.group_name;
       // El reloj del gap arranca AQUÍ, cuando el post empieza a escribirse, y no
       // cuando termina.
-      marcarIntentoAhora(agendaCfg);
+      marcarIntentoAhora(agendaCfg, cuenta);
 
       // Una sola publicación por ejecución. Los reintentos automáticos se
       // programan aparte, con espera y solo para fallos transitorios.
@@ -482,12 +491,15 @@ async function runGroupPublish({
 
       if (!getMasterConfig().on) {
         pausedByMaster = true;
-        currentRun.current_group = null;
+        runState.current_group = null;
         continue;
       }
 
-      // Heartbeat del turno: renueva el lease mientras dure la corrida.
-      try { await claimTurn(accountId); } catch { /* el próximo ítem reintenta */ }
+      // Heartbeat del turno: solo aplica a modos globales, donde A y B siguen
+      // dando la mano. En por_publicacion, cada cuenta tiene su propia corrida.
+      if (!perPublication) {
+        try { await claimTurn(accountId); } catch { /* el próximo ítem reintenta */ }
+      }
 
       resultadoFinal = await spawnPoster({
         groupUrl,
@@ -516,8 +528,8 @@ async function runGroupPublish({
 
       // Corte automático: cuenta fallos de cualquier origen. Al llegar al tope
       // el disparador queda pausado un rato en vez de seguir sacando destinos.
-      if (resultadoFinal.ok) limpiarFallos();
-      else if (resultadoFinal.status !== 'revisar') registrarFallo(agendaCfg, resultadoFinal.message);
+      if (resultadoFinal.ok) limpiarFallos(cuenta);
+      else if (resultadoFinal.status !== 'revisar') registrarFallo(agendaCfg, resultadoFinal.message, cuenta);
       const avisos = Array.isArray(resultadoFinal.warnings) && resultadoFinal.warnings.length
         ? resultadoFinal.warnings.join('; ') : '';
       const row = {
@@ -536,24 +548,26 @@ async function runGroupPublish({
       };
       if (!resultadoFinal.ok) {
         const cause = classifyFailure(resultadoFinal.message);
-        if (cause) currentRun[cause] = true;
+        if (cause) runState[cause] = true;
       }
       results.push(row);
-      currentRun.results.push(row);
-      currentRun.done += 1;
-      if (resultadoFinal.ok) currentRun.ok += 1; else currentRun.errors += 1;
-      currentRun.current_group = null;
+      runState.results.push(row);
+      runState.done += 1;
+      if (resultadoFinal.ok) runState.ok += 1; else runState.errors += 1;
+      runState.current_group = null;
       // separación natural entre posts consecutivos (simula flujo humano)
       if (results.length < items.length) {
-        currentRun.phase = 'waiting';
+        runState.phase = 'waiting';
         await new Promise(r => setTimeout(r, (45000 + Math.random() * 90000)));
-        currentRun.phase = 'publishing';
+        runState.phase = 'publishing';
       }
     }
 
-    // Liberar el turno para que la otra cuenta publique en el próximo hueco.
-    // Si no se llega aquí (excepción), el lease vence solo y no queda trabado.
-    try { await releaseTurn(accountId); } catch { /* el lease expira solo */ }
+    // Liberar el turno solo en modos globales. En por_publicacion no se usa
+    // el candado compartido porque A y B pueden trabajar simultáneamente.
+    if (!perPublication) {
+      try { await releaseTurn(accountId); } catch { /* el lease expira solo */ }
+    }
 
     deleteTempFiles(temps);
     const r = {
@@ -563,8 +577,8 @@ async function runGroupPublish({
       published: results.filter(x => x.ok && x.status === 'published').length,
       prepared: results.filter(x => x.ok && x.status === 'prepared').length,
       errors: results.filter(x => !x.ok).length,
-      sesion: currentRun.sesion,
-      noBrowser: currentRun.noBrowser,
+      sesion: runState.sesion,
+      noBrowser: runState.noBrowser,
       results,
       started: startedAt,
     };
@@ -574,20 +588,23 @@ async function runGroupPublish({
       r.message = `Se apagó el interruptor maestro a mitad de corrida. Quedan ${r.restantes} pendiente(s) en la cola, sin tocar.`;
     }
     lastResult = r;
-    currentRun.phase = 'done';
-    currentRun.finished = toIsoUtc(new Date()).slice(0, 19);
-    logFinCorrida(r);
+    lastResults.set(cuenta, r);
+    runState.phase = 'done';
+    runState.finished = toIsoUtc(new Date()).slice(0, 19);
+    logFinCorrida(r, runState);
     return r;
   } catch (err) {
     const r = { ok: false, error: err.message.slice(0, 300), started: startedAt };
     lastResult = r;
-    currentRun.phase = 'error';
-    currentRun.error = r.error;
-    currentRun.finished = toIsoUtc(new Date()).slice(0, 19);
-    logFinCorrida(r);
+    lastResults.set(cuenta, r);
+    runState.phase = 'error';
+    runState.error = r.error;
+    runState.finished = toIsoUtc(new Date()).slice(0, 19);
+    logFinCorrida(r, runState);
     return r;
   } finally {
-    running = false;
+    runningAccounts.delete(cuenta);
+    currentRuns.delete(cuenta);
   }
 }
 
@@ -648,16 +665,31 @@ export function startGroupPublish({
   if (!master.on) {
     return { accepted: false, skipped: true, reason: 'interruptor maestro apagado' };
   }
-  if (running) {
-    return { accepted: false, skipped: true, reason: 'Ya hay una corrida de publicador en curso', current: currentRun, lastResult };
-  }
   const cfg = getAutopublishConfig();
   const isAuto = auto ?? !(ids && ids.length);
   if (isAuto && !cfg.enabled) {
     return { accepted: false, skipped: true, reason: 'auto-publicado deshabilitado' };
   }
 
-  running = true;
+  const accountSettings = getCuentasConfig();
+  const accountSeed = (ids && ids.length)
+    ? dueCandidates({ ignoreSchedule: runNow }).filter(c => ids.includes(c.id) && resolveGroupUrl(c))
+    : dueCandidates().filter(c => resolveGroupUrl(c));
+  const override = String(accountOverride || '').toUpperCase();
+  const cuenta = ['A', 'B'].includes(override)
+    ? override
+    : getNextPublishAccountId(accountSeed[0]?.account_id, accountSettings);
+  if (runningAccounts.has(cuenta)) {
+    return {
+      accepted: false,
+      skipped: true,
+      reason: `Ya hay una corrida de publicador en curso para la cuenta ${cuenta}`,
+      current: currentRuns.get(cuenta),
+      lastResult: lastResults.get(cuenta),
+    };
+  }
+
+  runningAccounts.add(cuenta);
   const runId = uuid();
   const started = toIsoUtc(new Date()).slice(0, 19);
   // `origen` es explícito en los cuatro call sites porque la agenda y un clic
@@ -669,11 +701,13 @@ export function startGroupPublish({
   const origenes = { agenda: 'reloj de agenda', worker: 'worker con límites', manual: 'clic del usuario' };
   // se siembra acá para que el primer poll ya vea la corrida, aunque el Chrome
   // todavía esté arrancando
-  currentRun = {
+  const runState = {
     runId, started, startedMs: Date.now(), finished: null, phase: 'starting', total: 0, done: 0, ok: 0, errors: 0,
     current_group: null, mode: mode || cfg.mode, results: [], sesion: false, noBrowser: false, error: null,
-    origen: quien,
+    origen: quien, account: cuenta,
   };
+  currentRuns.set(cuenta, runState);
+  currentRun = runState;
 
   // El log por corrida.Va al principio y no solo al final porque si el proceso
   // se cae a mitad de camino, el log igual dice qué se había tomado y por qué.
@@ -682,16 +716,21 @@ export function startGroupPublish({
 
   // fire-and-forget: los errores ya quedan en lastResult/currentRun
   runGroupPublish({
-    auto: isAuto, force, ids, mode, debug, runId, runNow, origen: quien, accountOverride,
+    auto: isAuto, force, ids, mode, debug, runId, runNow, origen: quien, accountOverride, accountId: cuenta,
   }).catch((err) => {
     console.error('[publish] corrida falló:', err);
-    lastResult = { ok: false, error: err.message.slice(0, 300), started };
-    if (currentRun && currentRun.runId === runId) {
-      currentRun.phase = 'error';
-      currentRun.error = err.message.slice(0, 300);
-      currentRun.finished = toIsoUtc(new Date()).slice(0, 19);
+    const result = { ok: false, error: err.message.slice(0, 300), started };
+    lastResult = result;
+    lastResults.set(cuenta, result);
+    const state = currentRuns.get(cuenta);
+    if (state && state.runId === runId) {
+      state.phase = 'error';
+      state.error = err.message.slice(0, 300);
+      state.finished = toIsoUtc(new Date()).slice(0, 19);
+      logFinCorrida(result, state);
     }
-    running = false;
+    runningAccounts.delete(cuenta);
+    currentRuns.delete(cuenta);
   });
 
   return { accepted: true, runId, started, total: ids.length || cfg.worker_batch };
@@ -835,12 +874,21 @@ export async function retryLotesFallidosDelDia() {
 
 // Accesores de solo lectura del estado de corrida, para los schedulers y el
 // status. No se re-exportan en el barrel: la API pública no expone este estado.
-export function isRunning() {
-  return running;
+export function isRunning(accountId = null) {
+  const cuenta = ['A', 'B'].includes(String(accountId || '').toUpperCase())
+    ? String(accountId).toUpperCase()
+    : null;
+  return cuenta ? runningAccounts.has(cuenta) : runningAccounts.size > 0;
 }
-export function getCurrentRun() {
-  return currentRun;
+export function getCurrentRun(accountId = null) {
+  const cuenta = ['A', 'B'].includes(String(accountId || '').toUpperCase())
+    ? String(accountId).toUpperCase()
+    : null;
+  return cuenta ? currentRuns.get(cuenta) || null : currentRun;
 }
-export function getLastResult() {
-  return lastResult;
+export function getLastResult(accountId = null) {
+  const cuenta = ['A', 'B'].includes(String(accountId || '').toUpperCase())
+    ? String(accountId).toUpperCase()
+    : null;
+  return cuenta ? lastResults.get(cuenta) || null : lastResult;
 }
