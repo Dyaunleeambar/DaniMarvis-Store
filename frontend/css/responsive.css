@@ -114,6 +114,111 @@
     padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
   }
 
+  .modal-overlay--provider-review {
+    align-items: stretch;
+  }
+  .modal-content.modal-content--provider-review {
+    width: 100%;
+    max-width: 100%;
+    height: 100vh;
+    max-height: 100vh;
+    border-radius: 0;
+    padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+  }
+
+  .provider-layout {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+  .provider-sidebar {
+    padding: 18px 16px;
+  }
+  .provider-sidebar__header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .provider-sidebar__search {
+    margin: 14px 0 10px;
+  }
+  .provider-sidebar__list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 180px;
+  }
+  .provider-sidebar__new {
+    margin-top: 12px;
+  }
+  .provider-ficha-wrap {
+    padding: 22px 16px 28px;
+  }
+  .provider-ficha__header {
+    flex-direction: column;
+  }
+  .provider-ficha__title {
+    font-size: 1.55rem;
+  }
+  .provider-ficha__tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .provider-ficha__tab {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .provider-ficha__tab.is-active {
+    border-color: var(--rose);
+    border-bottom-color: var(--rose);
+    background: rgba(201,132,122,.08);
+  }
+  .provider-ficha__section {
+    padding: 18px 14px;
+  }
+  .provider-data-summary {
+    grid-template-columns: 1fr;
+  }
+  .provider-operation-summary {
+    grid-template-columns: 1fr;
+  }
+  .provider-operation-summary {
+    margin-bottom: 22px;
+  }
+  .provider-operation-summary-resizer {
+    display: none;
+  }
+  .provider-data-content {
+    grid-template-columns: 1fr;
+  }
+  .provider-operation-content {
+    grid-template-columns: 1fr;
+  }
+  .provider-data-resizer {
+    display: none;
+  }
+  .provider-operation-resizer {
+    display: none;
+  }
+  textarea.provider-ficha__textarea--data {
+    min-height: 540px;
+  }
+  .provider-ficha__actions {
+    margin: 22px -14px -18px;
+    padding: 14px;
+  }
+  .provider-ficha__section-header {
+    flex-direction: column;
+  }
+  .provider-ficha__paste {
+    width: 100%;
+  }
+  .provider-rules-table__head,
+  .provider-rules-table__row {
+    grid-template-columns: minmax(0, 1fr) 130px;
+    gap: 8px;
+    padding: 10px;
+  }
+
   /* ── Toast: ancho completo inferior ── */
   .toast {
     left: 12px;

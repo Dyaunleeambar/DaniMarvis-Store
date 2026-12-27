@@ -13,15 +13,21 @@ const pad2 = (n) => String(n).padStart(2, '0');
 /** Texto libre ("1 mes", "meses" en plural, "1.5 años", "90 días", "2 semanas") → duración. */
 export function parseWarranty(text) {
   if (!text) return null;
-  const t = String(text).trim().toLowerCase().replace(/\s+/g, ' ');
-  const m = t.match(/^(\d+(?:\.\d+)?)\s*([a-zñáéíóú]+)$/);
+  const t = String(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/,/g,'.')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const m = t.match(/^(?:garantia(?:\s+de)?\s*:?\s*)?(\d+(?:\.\d+)?)\s*(mes(?:es)?|anos?|dias?|semanas?)(?:\s+de\s+garantia)?$/);
   if (!m) return null;
   const num = parseFloat(m[1]);
   if (!isFinite(num) || num <= 0) return null;
   const unit = m[2];
-  if (/^mes(es)?$/.test(unit)) return { months: num };
-  if (/^a[nñ]o(s)?$/.test(unit)) return { years: num };
-  if (/^d[ií]a(s)?$/.test(unit)) return { days: num };
+  if (/^mes(?:es)?$/.test(unit)) return { months: num };
+  if (/^anos?$/.test(unit)) return { years: num };
+  if (/^dias?$/.test(unit)) return { days: num };
   if (/^semanas?$/.test(unit)) return { days: num * 7 };
   return null;
 }

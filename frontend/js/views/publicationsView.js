@@ -810,7 +810,11 @@ function verDia(fecha, { silencioso = false } = {}) {
   // agenda de nuevo en el horario nuevo. Ver _agendaDistribuir.
   const repartibles = evs;
   listaDia = { fecha, eventos: repartibles };
-  const conflictosTexto = findPublicationTextConflicts(agenda?.eventos || []);
+  const conflictosTexto = findPublicationTextConflicts(
+    agenda?.eventos || [],
+    undefined,
+    cuentaEvento,
+  );
   openModal(`
     <div class="modal-header">
       <h2>${escHtml(formatDate(fecha))}</h2>

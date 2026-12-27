@@ -277,8 +277,25 @@ export const api = {
   getWarrantyRules: (providerId) => request('GET', `/warranty-rules${providerId ? '?provider_id=' + providerId : ''}`),
   createWarrantyRule: (data) => request('POST', '/warranty-rules', data),
   bulkWarrantyRules: (data) => request('POST', '/warranty-rules/bulk', data),
+  previewWarrantyRules: (data) => request('POST', '/warranty-rules/preview', data),
+  applyWarrantyRules: (data) => request('POST', '/warranty-rules/apply', data),
   matchWarranty: (data) => request('POST', '/warranty-rules/match', data),
+  reviewWarrantyRules: (providerId) =>
+    request('GET', `/warranty-rules/review?provider_id=${encodeURIComponent(providerId)}`),
+  applyWarrantyReview: (data) => request('POST', '/warranty-rules/review/apply', data),
   deleteWarrantyRule: (id) => request('DELETE', `/warranty-rules/${id}`),
+
+  // Commission Rules
+  getCommissionRules: (providerId) =>
+    request('GET', `/commission-rules${providerId ? '?provider_id=' + providerId : ''}`),
+  createCommissionRule: (data) => request('POST', '/commission-rules', data),
+  previewCommissionRules: (data) => request('POST', '/commission-rules/preview', data),
+  applyCommissionRules: (data) => request('POST', '/commission-rules/apply', data),
+  matchCommission: (data) => request('POST', '/commission-rules/match', data),
+  reviewCommissionRules: (providerId) =>
+    request('GET', `/commission-rules/review?provider_id=${encodeURIComponent(providerId)}`),
+  applyCommissionReview: (data) => request('POST', '/commission-rules/review/apply', data),
+  deleteCommissionRule: (id) => request('DELETE', `/commission-rules/${id}`),
 
   // Page Routines
   getPageRoutines: () => request('GET', '/page-routines'),

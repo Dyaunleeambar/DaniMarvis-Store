@@ -440,6 +440,10 @@ export async function openProductForm(product, options = {}) {
           </select>
         </div>
       </div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:-8px;margin-bottom:12px">
+        <button type="button" class="btn btn--sm btn--secondary" id="btn-suggest-commission">Sugerir comisión</button>
+        <span id="commission-suggestion" style="font-size:.72rem;color:var(--text-muted)"></span>
+      </div>
       <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:-8px;margin-bottom:12px">Moneda en la que el proveedor paga la comisión. Se hereda del proveedor al crear el producto.</small>
       <div class="form-row">
         <div class="form-group">
@@ -454,6 +458,10 @@ export async function openProductForm(product, options = {}) {
         <div class="form-group">
           <label>Garantía</label>
           <input type="text" name="warranty" class="form-control" placeholder="Ej: 1 año" value="${product?.warranty || ''}" />
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+            <button type="button" class="btn btn--sm btn--secondary" id="btn-suggest-warranty">Sugerir garantía</button>
+            <span id="warranty-suggestion" style="font-size:.72rem;color:var(--text-muted)"></span>
+          </div>
         </div>
       </div>
       <div class="form-row">
@@ -591,6 +599,67 @@ export async function openProductForm(product, options = {}) {
   // Inherit commission currency from provider when provider changes
   const providerSelectForm = form.querySelector('[name="provider_id"]');
   const currencySelect = document.getElementById('product-commission-currency');
+  const commissionInput = form.querySelector('[name="commission_value"]');
+  const commissionSuggestion = document.getElementById('commission-suggestion');
+  const suggestCommissionButton = document.getElementById('btn-suggest-commission');
+  let commissionAutoFilled = false;
+  let commissionTouched = false;
+  let commissionTimer = null;
+  async function matchCommission(force = false) {
+    if (!commissionInput || !currencySelect) return;
+    const provId = providerSelectForm?.value;
+    const nameInput = form.querySelector('[name="name"]');
+    const productName = nameInput?.value?.trim();
+    if (!provId || !productName || productName.length < 3) {
+      if (commissionSuggestion) commissionSuggestion.textContent = '';
+      return;
+    }
+    const currentValue = Number(commissionInput.value) || 0;
+    if (!force && commissionTouched && currentValue > 0) return;
+    if (!force && currentValue > 0 && !commissionAutoFilled) return;
+    try {
+      const result = await api.matchCommission({ provider_id: provId, product_name: productName });
+      if (result.ambiguous) {
+        if (commissionSuggestion) commissionSuggestion.textContent = 'Hay reglas específicas con comisiones distintas; revisalas.';
+        if (force) showToast('La comisión es ambigua: revisá las reglas del proveedor.', 'warning');
+        return;
+      }
+      if (result.matched) {
+        commissionInput.value = String(result.commission_value);
+        currencySelect.value = result.commission_currency || 'USD';
+        commissionAutoFilled = true;
+        commissionTouched = false;
+        if (commissionSuggestion) {
+          commissionSuggestion.textContent = `Sugerencia aplicada: ${result.commission_value} ${result.commission_currency || 'USD'}`;
+        }
+      } else if (force) {
+        if (commissionSuggestion) commissionSuggestion.textContent = 'No hay una regla específica para este producto.';
+        showToast('No hay una regla específica para este producto.', 'warning');
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+  commissionInput?.addEventListener('input', () => {
+    commissionTouched = true;
+    commissionAutoFilled = false;
+  });
+  currencySelect?.addEventListener('change', () => {
+    commissionTouched = true;
+    commissionAutoFilled = false;
+  });
+  providerSelectForm?.addEventListener('change', () => {
+    commissionTouched = false;
+    commissionAutoFilled = false;
+    matchCommission();
+  });
+  const commissionNameInput = form.querySelector('[name="name"]');
+  commissionNameInput?.addEventListener('input', () => {
+    clearTimeout(commissionTimer);
+    commissionTimer = setTimeout(matchCommission, 400);
+  });
+  suggestCommissionButton?.addEventListener('click', () => matchCommission(true));
+
   if (providerSelectForm && currencySelect) {
     providerSelectForm.addEventListener('change', () => {
       if (product) return;
@@ -604,25 +673,52 @@ export async function openProductForm(product, options = {}) {
 
   // Auto-fill warranty from provider rules
   const warrantyInput = form.querySelector('[name="warranty"]');
+  const warrantySuggestion = document.getElementById('warranty-suggestion');
+  const suggestWarrantyButton = document.getElementById('btn-suggest-warranty');
   let warrantyAutoFilled = false;
+  let warrantyTouched = false;
   let warrantyTimer = null;
-  async function matchWarranty() {
-    if (!warrantyInput || product) return;
+  async function matchWarranty(force = false) {
+    if (!warrantyInput) return;
     const provId = providerSelectForm?.value;
     const nameInput = form.querySelector('[name="name"]');
     const productName = nameInput?.value?.trim();
-    if (!provId || !productName || productName.length < 3) return;
-    if (warrantyInput.value.trim() && !warrantyAutoFilled) return;
+    if (!provId || !productName || productName.length < 3) {
+      if (warrantySuggestion) warrantySuggestion.textContent = '';
+      return;
+    }
+    if (!force && warrantyTouched && warrantyInput.value.trim()) return;
+    if (!force && warrantyInput.value.trim() && !warrantyAutoFilled) return;
     try {
       const result = await api.matchWarranty({ provider_id: provId, product_name: productName });
+      if (result.ambiguous) {
+        if (warrantySuggestion) warrantySuggestion.textContent = 'Hay reglas específicas con garantías distintas; revisalas.';
+        if (force) showToast('La garantía es ambigua: revisá las reglas del proveedor.', 'warning');
+        return;
+      }
       if (result.warranty) {
         warrantyInput.value = result.warranty;
         warrantyAutoFilled = true;
+        warrantyTouched = false;
+        if (warrantySuggestion) warrantySuggestion.textContent = `Sugerencia aplicada: ${result.warranty}`;
+      } else if (force) {
+        if (warrantySuggestion) warrantySuggestion.textContent = 'No hay una regla específica para este producto.';
+        showToast('No hay una regla específica para este producto.', 'warning');
       }
-    } catch {}
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   }
+  warrantyInput.addEventListener('input', () => {
+    warrantyTouched = true;
+    warrantyAutoFilled = false;
+  });
   if (providerSelectForm) {
-    providerSelectForm.addEventListener('change', () => { warrantyAutoFilled = false; matchWarranty(); });
+    providerSelectForm.addEventListener('change', () => {
+      warrantyAutoFilled = false;
+      warrantyTouched = false;
+      matchWarranty();
+    });
   }
   const nameInput = form.querySelector('[name="name"]');
   if (nameInput) {
@@ -631,6 +727,7 @@ export async function openProductForm(product, options = {}) {
       warrantyTimer = setTimeout(matchWarranty, 400);
     });
   }
+  suggestWarrantyButton?.addEventListener('click', () => matchWarranty(true));
 
   const productImages = [...initialImages];
   const thumbsContainer = document.getElementById('product-images-thumbs');

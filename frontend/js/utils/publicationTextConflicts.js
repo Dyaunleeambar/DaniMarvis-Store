@@ -32,12 +32,17 @@ function destinationsByGroup(event) {
   return byGroup;
 }
 
-export function findPublicationTextConflicts(events, thresholdMs = ONE_HOUR_MS) {
+export function findPublicationTextConflicts(
+  events,
+  thresholdMs = ONE_HOUR_MS,
+  resolveAccount = event => event.account_id || null,
+) {
   const conflicts = new Map((events || []).map(event => [event.id, []]));
   const candidates = (events || [])
     .map(event => ({
       event,
       text: normalizeText(event.publish_text),
+      account: resolveAccount(event),
       destinations: destinationsByGroup(event),
     }))
     .filter(candidate => candidate.text && candidate.destinations.size);
@@ -47,6 +52,7 @@ export function findPublicationTextConflicts(events, thresholdMs = ONE_HOUR_MS) 
     for (let rightIndex = leftIndex + 1; rightIndex < candidates.length; rightIndex++) {
       const right = candidates[rightIndex];
       if (left.text !== right.text) continue;
+      if (left.account !== right.account) continue;
 
       for (const [groupKey, leftDestination] of left.destinations) {
         const rightDestination = right.destinations.get(groupKey);

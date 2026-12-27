@@ -42,6 +42,7 @@ import {
 } from './lib/pageRoutineWorker.js';
 import { getWarrantyReminders } from './lib/warranty.js';
 import warrantyRulesRouter from './routes/warrantyRules.js';
+import commissionRulesRouter from './routes/commissionRules.js';
 import { getUploadsDir, getAccountConfig, getCuentasConfig, ACCOUNT_IDS } from './lib/accountConfig.js';
 import { scheduleBackups } from './scripts/backup.js';
 
@@ -135,6 +136,7 @@ app.use('/api/group-publish', groupPublishRouter);
 app.use('/api/groups', groupsRouter);
 app.use('/api/rankings', rankingsRouter);
 app.use('/api/warranty-rules', warrantyRulesRouter);
+app.use('/api/commission-rules', commissionRulesRouter);
 app.use('/api/page-routines', pageRoutinesRouter);
 app.use('/api/availability-update', availabilityUpdateRouter);
 

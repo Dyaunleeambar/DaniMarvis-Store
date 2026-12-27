@@ -39,8 +39,46 @@ const published = event('published', 'Same text', 'Group C', new Date(start).toI
 const upcoming = event('upcoming', 'Same text', 'Group C', new Date(start + 30 * 60000).toISOString());
 assert.equal(findPublicationTextConflicts([published, upcoming]).get('upcoming').length, 1);
 
+const accountEvent = (id, accountId) => ({
+  ...event(id, 'Same text', 'Group D', new Date(start).toISOString()),
+  account_id: accountId,
+});
+const accountA = accountEvent('account-a', 'A');
+const accountB = accountEvent('account-b', 'B');
+const accountASecond = {
+  ...accountEvent('account-a-second', 'A'),
+  destinos: [{
+    group_name: 'Group D',
+    scheduled_at: new Date(start + 30 * 60000).toISOString(),
+    published_at: null,
+    status: 'pending',
+  }],
+};
+const accountConflicts = findPublicationTextConflicts(
+  [accountA, accountB, accountASecond],
+  undefined,
+  item => item.account_id,
+);
+assert.equal(accountConflicts.get('account-a').length, 1, 'A compara solo contra otra publicación de A');
+assert.equal(accountConflicts.get('account-a')[0].other_id, 'account-a-second');
+assert.equal(accountConflicts.get('account-b').length, 0, 'B no se considera duplicada por una publicación de A');
+assert.equal(accountConflicts.get('account-a-second').length, 1);
+
+const legacyEvent = {
+  ...event('legacy', 'Same text', 'Group D', new Date(start + 30 * 60000).toISOString()),
+  account_id: null,
+};
+const defaultAccountConflicts = findPublicationTextConflicts(
+  [accountA, legacyEvent],
+  undefined,
+  item => item.account_id || 'A',
+);
+assert.equal(defaultAccountConflicts.get('account-a').length, 1, 'la cuenta predeterminada se usa para eventos antiguos');
+assert.equal(defaultAccountConflicts.get('legacy').length, 1);
+
 const viewSource = fs.readFileSync('frontend/js/views/publicationsView.js', 'utf8');
-assert.match(viewSource, /findPublicationTextConflicts\(agenda\?\.eventos/);
+assert.match(viewSource, /findPublicationTextConflicts\(\s*agenda\?\.eventos/);
+assert.match(viewSource, /undefined,\s*cuentaEvento,/);
 assert.match(viewSource, /Texto repetido antes de 1 hora/);
 assert.match(viewSource, /window\._agendaReprogramar\('\$\{e\.id\}'/);
 

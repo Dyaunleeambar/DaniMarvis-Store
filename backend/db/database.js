@@ -4,8 +4,8 @@ import { v4 as uuid } from 'uuid';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'crypto';
-import { computeWarrantyEndDate } from '../lib/warranty.js';
 import { transaccion } from '../lib/transaccion.js';
+import { normalizeProviderNameKey, normalizeProviderFolderKey } from '../lib/providerIdentity.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -114,6 +114,8 @@ export async function initDB() {
   migrateGeneratedImages();
   migrateSalesExchangeRate();
   migrateCommissionCurrency();
+  migrateProviderIdentity();
+  migrateProviderDetails();
   migrateWarrantyRules();
   migrateWarrantyEnd();
   migrateFacebookGroups();
@@ -222,12 +224,20 @@ function createSchema() {
     CREATE TABLE IF NOT EXISTS providers (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
+      name_key TEXT,
+      folder_key TEXT,
       contact TEXT,
       phone TEXT,
       email TEXT,
       commission_rate REAL DEFAULT 0,
       info TEXT DEFAULT '',
       notes TEXT,
+      route_days TEXT DEFAULT '',
+      commission_payment_days TEXT DEFAULT '',
+      payment_methods TEXT DEFAULT '',
+      work_methods TEXT DEFAULT '',
+      warranty_conditions TEXT DEFAULT '',
+      client_texts TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -719,6 +729,61 @@ function migrateCommissionCurrency() {
   } catch (_) {}
 }
 
+function migrateProviderIdentity() {
+  try { db.exec('ALTER TABLE providers ADD COLUMN name_key TEXT'); } catch (_) {}
+  try { db.exec('ALTER TABLE providers ADD COLUMN folder_key TEXT'); } catch (_) {}
+
+  const providers = db.prepare('SELECT id, name FROM providers').all();
+  for (const provider of providers) {
+    db.prepare('UPDATE providers SET name_key = ?, folder_key = ? WHERE id = ?')
+      .run(normalizeProviderNameKey(provider.name), normalizeProviderFolderKey(provider.name), provider.id);
+  }
+
+  const nameCollisions = db.prepare(`
+    SELECT name_key FROM providers
+    WHERE name_key IS NOT NULL AND name_key <> ''
+    GROUP BY name_key HAVING COUNT(*) > 1
+  `).all();
+  const folderCollisions = db.prepare(`
+    SELECT folder_key FROM providers
+    WHERE folder_key IS NOT NULL AND folder_key <> ''
+    GROUP BY folder_key HAVING COUNT(*) > 1
+  `).all();
+
+  if (!nameCollisions.length) {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_providers_name_key
+      ON providers(name_key)
+      WHERE name_key IS NOT NULL AND name_key <> ''
+    `);
+  } else {
+    console.warn(`[DB] proveedores: ${nameCollisions.length} nombre(s) normalizado(s) repetido(s); el índice único se aplaza.`);
+  }
+  if (!folderCollisions.length) {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_providers_folder_key
+      ON providers(folder_key)
+      WHERE folder_key IS NOT NULL AND folder_key <> ''
+    `);
+  } else {
+    console.warn(`[DB] proveedores: ${folderCollisions.length} carpeta(s) repetida(s); el índice único se aplaza.`);
+  }
+}
+
+function migrateProviderDetails() {
+  const fields = [
+    'route_days',
+    'commission_payment_days',
+    'payment_methods',
+    'work_methods',
+    'warranty_conditions',
+    'client_texts',
+  ];
+  for (const field of fields) {
+    try { db.exec(`ALTER TABLE providers ADD COLUMN ${field} TEXT DEFAULT ''`); } catch (_) {}
+  }
+}
+
 function migrateSalesExchangeRate() {
   const columns = db.prepare("PRAGMA table_info(sales)").all();
   if (!columns.some(column => column.name === 'exchange_rate')) {
@@ -825,34 +890,36 @@ function migrateWarrantyRules() {
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (provider_id) REFERENCES providers(id)
     );
+    CREATE TABLE IF NOT EXISTS commission_rules (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      keyword TEXT NOT NULL,
+      commission_value REAL NOT NULL,
+      commission_currency TEXT DEFAULT 'USD',
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (provider_id) REFERENCES providers(id)
+    );
   `);
 }
 
 // El vencimiento de garantía se congela por venta en sales.warranty_end. Se
 // calcula en el alta/edición desde la fecha de la venta + la garantía del
-// producto en ese momento. Esta migración solo rellena las ventas históricas
-// (las que quedaron sin valor), así el recordatorio funciona con lo ya vendido.
+// producto en ese momento. Las ventas históricas no se rellenan automáticamente:
+// cambiar una regla no puede alterar garantías ya registradas.
 function migrateWarrantyEnd() {
   try {
     db.exec("ALTER TABLE sales ADD COLUMN warranty_end TEXT");
   } catch (_) {}
-  const pendientes = db.prepare(`
-    SELECT s.id, s.sale_date, s.delivery_status, p.warranty
-    FROM sales s
-    LEFT JOIN products p ON p.id = s.product_id
-    WHERE (s.warranty_end IS NULL OR s.warranty_end = '')
-  `).all();
-  let rellenadas = 0;
-  for (const s of pendientes) {
-    if (s.delivery_status === 'cancelled') continue;
-    const end = computeWarrantyEndDate(s.sale_date, s.warranty);
-    if (!end) continue;
-    db.prepare('UPDATE sales SET warranty_end = ? WHERE id = ?').run(end, s.id);
-    rellenadas++;
-  }
-  if (rellenadas > 0) {
-    console.log(`[DB] garantía: ${rellenadas} venta(s) histórica(s) con vencimiento calculado`);
-  }
+  try {
+    db.exec("ALTER TABLE settings ADD COLUMN warranty_end_backfill_done INTEGER DEFAULT 0");
+  } catch (_) {}
+  const marker = db.prepare('SELECT warranty_end_backfill_done FROM settings WHERE id = 1').get();
+  if (marker?.warranty_end_backfill_done) return;
+
+  // No se rellena ventas históricas: una regla nueva no debe cambiar garantías
+  // ya registradas. El marcador evita que una actualización futura vuelva a
+  // hacer un backfill sobre ventas antiguas.
+  db.prepare('UPDATE settings SET warranty_end_backfill_done = 1 WHERE id = 1').run();
 }
 
 // Secreto de servidor para firmar tokens de sesión. Se genera una vez y se

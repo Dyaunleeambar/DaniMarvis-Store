@@ -47,9 +47,11 @@ export function setModalCloseGuard(guard) {
   modalCloseGuard = guard;
 }
 
-export function openModal(html, className) {
+export function openModal(html, className, options = {}) {
   modalCloseGuard = null;
   hideConfirmDialog();
+  overlay.dataset.allowBackdropClose = options.allowBackdropClose === false ? 'false' : 'true';
+  overlay.classList.toggle('modal-overlay--provider-review', options.fullScreenMobile === true);
   modalContent.style.maxWidth = '';
   modalContent.style.maxHeight = '';
   modalContent.className = className || 'modal-content';
@@ -113,7 +115,7 @@ modalConfirm.addEventListener('click', (e) => {
 
 overlay.addEventListener('click', (e) => {
   if (activeConfirmDismiss) return;
-  if (e.target === overlay) closeModal();
+  if (e.target === overlay && overlay.dataset.allowBackdropClose !== 'false') closeModal();
 });
 
 function updateSidebar() {
