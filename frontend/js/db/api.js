@@ -164,7 +164,11 @@ export const api = {
   getAgenda: (from, to) => request('GET', `/agenda${from && to ? `?from=${from}&to=${to}` : ''}`),
   getAgendaConflicts: (at, groups, windowH = 2, exclude = '') =>
     request('GET', `/agenda/conflicts?at=${encodeURIComponent(at)}&groups=${encodeURIComponent(groups.join(','))}&window_h=${windowH}&exclude=${exclude}`),
-  runAgendaEvent: (id) => request('POST', `/agenda/${id}/run`),
+  runAgendaEvent: (id, overrideDuplicateDestinations = []) =>
+    request('POST', `/agenda/${id}/run`,
+      overrideDuplicateDestinations.length
+        ? { override_duplicate_destinations: overrideDuplicateDestinations }
+        : {}),
   rescheduleAgendaEvent: (id, data) => request('PATCH', `/agenda/${id}`, data),
   retryAgendaEvent: (id) => request('POST', `/agenda/${id}/retry`),
 

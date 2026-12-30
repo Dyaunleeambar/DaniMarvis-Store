@@ -14,17 +14,15 @@ export const DEFAULT_AUTO_PUBLISH = {
   tick_min: 5,          // cada cuánto mira la cola el worker
 };
 
-// El cooldown de 4h por grupo (antes `cooldown_min: 240` acá y
-// `MIN_INTERVAL_MS = 4h` en routes/pubQueue.js) se eliminó a pedido del
-// usuario: la separación entre publicaciones la pone él al agendar, en el
-// calendario. Estas son las knobs del worker con límites, que sigue existiendo
-// para el botón "Correr vencidos"; el disparo por fecha es otro reloj y no usa
-// ninguna de estas.
+// El cooldown fijo de 4h por grupo (antes `cooldown_min: 240`) se eliminó:
+// separar publicaciones distintas sigue siendo decisión del usuario al agendar.
+// Es independiente de `agenda.dedupe_hours`, que bloquea temporalmente textos
+// repetidos dentro del mismo grupo y cuenta.
 
 // El disparador por fecha es un reloj DISTINTO del worker con límites, y sigue
-// sin cap diario ni franja: la hora la eligió el usuario evento por evento, así
-// que respetarla es el trabajo. Solo se pone a mirar cada minuto para que "18:00"
-// signifique 18:00 y no "18:00 o 18:05 si la suerte acompaña".
+// sin cap diario, franja ni gap: la hora la eligió el usuario evento por evento.
+// La guardia `dedupe_hours` es independiente y sí bloquea temporalmente un texto
+// repetido en el mismo grupo y cuenta.
 //
 // PERO el ritmo no es un detalle menor. El 2026-10-03 este disparador sacó 30
 // publicaciones seguidas en 2 horas sin parar: el día estaba duplicado (190

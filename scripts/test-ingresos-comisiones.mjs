@@ -66,6 +66,7 @@ console.log('\n4. cableado: vista y PDF muestran comisiones cobradas, no el valo
   ok('el encabezado dice Ingresos, no el total de lo vendido', vista.includes('Ingresos: ${ingresosTxt}') && !vista.includes('Total: ${formatUSD(totalRevenue)}'));
   ok('ya no suma total_amount para los ingresos', !/totalRevenue/.test(vista));
   const pdf = leer('../frontend/js/utils/salesPdfGenerator.js');
+  ok('el PDF muestra el método de envío en lugar del teléfono', pdf.includes("'Método de envío'") && pdf.includes('s.delivery_method ||') && !pdf.includes('s.client_phone ||'));
   ok('el PDF usa las comisiones cobradas en el resumen y en el pie', (pdf.match(/ingresosDeVentas\(all\)/g) || []).length === 2);
   ok('el PDF ya no suma total_amount para los ingresos', !/totalRevenue/.test(pdf));
   ok('el PDF dice de dónde sale el número', pdf.includes('Ingresos totales (comisiones cobradas)'));
@@ -126,6 +127,10 @@ console.log('\n6. el Dashboard (SQL) y Ventas (JS) dan el mismo número\n');
 console.log('\n7. cableado del Dashboard\n');
 {
   const server = leer('../backend/server.js');
+  ok('el contador lateral cuenta solo unidades entregadas', server.includes("SELECT COALESCE(SUM(quantity), 0) as c FROM sales WHERE delivery_status = 'delivered'"));
+  ok('el Dashboard y su gráfico cuentan como ventas únicamente unidades entregadas',
+    server.includes("SUM(quantity), 0) FROM sales WHERE delivery_status = 'delivered') as total_sales") &&
+    server.includes("WHERE delivery_status = 'delivered'\n    GROUP BY month"));
   ok('el endpoint agrega los ingresos por comisiones', server.includes('ingresosPorComisiones(db)') && server.includes('stats.income_commissions_usd = ingresos.usd') && server.includes('stats.income_commissions_mn = ingresos.mn'));
   ok('el Dashboard obtiene comisiones pendientes excluyendo canceladas', server.includes('comisionesPendientesPorMoneda(db)') && server.includes('stats.pending_commissions_usd = pendientes.usd') && server.includes('stats.pending_commissions_mn = pendientes.mn'));
   ok('el total de comisiones del Dashboard también excluye canceladas', server.includes("COALESCE(delivery_status, '') != 'cancelled') as total_commissions"));
@@ -144,6 +149,8 @@ console.log('\n8. filtro de estado de comisión en Ventas\n');
 {
   const vista = leer('../frontend/js/views/salesView.js');
   const route = leer('../backend/routes/sales.js');
+  ok('el indicador muestra todos los registros frente a unidades entregadas',
+    vista.includes('${registradas}/${unidades}') && vista.includes('Registradas / Entregadas'));
   ok('hay filtros separados para entrega y estado de comisión',
     vista.includes('id="filter-status"') && vista.includes('id="filter-commission"'));
   ok('el filtro ofrece pendiente, pagada y no aplicable (canceladas)',

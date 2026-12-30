@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
 import initSqlJs from 'sql.js';
+import { sumarUnidadesEntregadas, sumarUnidadesNoCanceladas, sumarUnidadesRegistradas } from '../frontend/js/utils/utils.js';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'danimarvis-sales-update-'));
 const dbPath = path.join(tempDir, 'test.db');
@@ -14,6 +15,28 @@ process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 let server;
 
 try {
+  assert.equal(sumarUnidadesEntregadas([
+    { quantity: 2, delivery_status: 'delivered' },
+    { quantity: 1, delivery_status: 'delivered' },
+  ]), 3);
+  assert.equal(sumarUnidadesEntregadas([
+    { quantity: 4, delivery_status: 'cancelled' },
+    { quantity: 2, delivery_status: 'pending' },
+    { quantity: 3, delivery_status: 'delivered' },
+  ]), 3);
+  assert.equal(sumarUnidadesNoCanceladas([
+    { quantity: 4, delivery_status: 'cancelled' },
+    { quantity: 2, delivery_status: 'pending' },
+    { quantity: 3, delivery_status: 'delivered' },
+  ]), 5);
+  const registrosActuales = [
+    { quantity: 71, delivery_status: 'delivered' },
+    { quantity: 4, delivery_status: 'cancelled' },
+  ];
+  assert.equal(sumarUnidadesRegistradas(registrosActuales), 75);
+  assert.equal(sumarUnidadesEntregadas(registrosActuales), 71);
+  assert.equal(sumarUnidadesEntregadas([{ quantity: 0, delivery_status: 'delivered' }, {}]), 0);
+
   const SQL = await initSqlJs();
   const legacyDb = new SQL.Database();
   legacyDb.exec(`

@@ -28,7 +28,7 @@ export { elegirAnclaIntento } from './estado.js';
 
 export {
   leerBreaker, registrarFallo, limpiarFallos, evaluarLimites, cuantosPorTick,
-  claveDuplicado, marcarDuplicadosEn, decisionActual,
+  buscarBloqueosDuplicado, buscarBloqueosDuplicadoEn, decisionActual,
   sortearGapMs, gapEfectivoMs, describirGap, marcarIntentoAhora, minutosParaTope,
 } from './limites.js';
 

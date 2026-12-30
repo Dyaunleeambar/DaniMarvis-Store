@@ -11,10 +11,11 @@ import {
   getAccountConfig, getCuentasConfig, getPublicationAccountId, getUploadsDir, setCuentaActiva,
 } from '../accountConfig.js';
 import { claimTurn, commitLote, getLote, releaseTurn } from '../coordination.js';
-import { isoLocal, localNow, toIsoUtc } from './util.js';
+import { toIsoUtc } from './util.js';
+import { fillTemplateText } from './textTemplates.js';
 import { getAgendaConfig, getAutopublishConfig, getMasterConfig } from './config.js';
 import { countPublishedToday, lastAttemptInfo, withinHoursWindow } from './estado.js';
-import { limpiarFallos, marcarIntentoAhora, registrarFallo } from './limites.js';
+import { buscarBloqueosDuplicado, limpiarFallos, marcarIntentoAhora, registrarFallo } from './limites.js';
 import { classifyFailure, shouldAutoRetry, notaLote, notaDiagnostico, spawnPoster } from './poster.js';
 
 // Carpeta de uploads de esta instancia. A usa backend/uploads; B la suya, para
@@ -99,22 +100,6 @@ async function toFacebookFriendly(file) {
   }
 }
 
-function fillTemplateText(text, pub) {
-  const map = {
-    '{FECHA}': isoLocal(localNow()).slice(0, 10),
-    '{NOMBRE}': pub?.product_name || '',
-    '{PRECIO}': pub?.product_price ? `$${Number(pub.product_price).toLocaleString('es-CO')}` : '',
-    '{PUBLISH_TEXT}': pub?.publish_text || '',
-  };
-  // Solo se reemplaza lo que tiene dato detrás. Sin publicación asociada
-  // (redacción propia) {NOMBRE}/{PRECIO}/{PUBLISH_TEXT} no tienen fuente, y
-  // antes se convertían en '' y '$0': un post salía publicado con el precio
-  // en $0 sin ningún error. Ahora quedan literales, que es visible.
-  return Object.entries(map)
-    .filter(([, v]) => v !== '')
-    .reduce((acc, [k, v]) => acc.split(k).join(v), text || '');
-}
-
 // --------------------------------------------------------- selección due ---
 function dueCandidates({ ignoreSchedule = false } = {}) {
   const db = getDB();
@@ -144,20 +129,30 @@ function dueCandidates({ ignoreSchedule = false } = {}) {
 
 export function pickForRun(cfg, { auto, force, accountId = null, accountSettings = null }) {
   const now = Date.now();
+  const settings = accountSettings || getCuentasConfig();
   const candidates = dueCandidates()
     .filter(c => resolveGroupUrl(c))
-    .filter(c => !accountId || getPublicationAccountId(c.account_id, accountSettings) === accountId);
+    .filter(c => !accountId || getPublicationAccountId(c.account_id, settings) === accountId);
+  const perPublication = String(settings.modo || '').toLowerCase() === 'por_publicacion';
+  const cuentaDestino = accountId || getNextPublishAccountId(candidates[0]?.account_id, settings);
+  const candidatosCuenta = perPublication
+    ? candidates.filter(c => getPublicationAccountId(c.account_id, settings) === cuentaDestino)
+    : candidates;
+  const bloqueados = new Set(buscarBloqueosDuplicado(
+    candidatosCuenta.map(c => ({ ...c, dedupe_account_id: cuentaDestino })),
+    getAgendaConfig(),
+  ).map(x => x.id));
   const rows = [];
   const todayCount = countPublishedToday(accountId);
 
-  for (const c of candidates) {
+  for (const c of candidatosCuenta) {
+    if (bloqueados.has(c.id)) continue;
     if (rows.length >= (auto ? cfg.worker_batch : 30)) break;
 
     const groupUrl = resolveGroupUrl(c);
-    // SIN cooldown por grupo: la separación la fija el usuario al agendar. Lo
-    // que sigue son los límites del worker con límites (el que usa "Correr
-    // vencidos"), que no aplica al disparador por fecha: ese tiene los suyos,
-    // en `evaluarLimites()`, porque ni siquiera pasa por acá (manda `ids`).
+    // La guardia anti-repetición ya se aplicó arriba. Lo que sigue son los
+    // límites propios del worker con límites; el disparador por fecha usa los
+    // suyos en `evaluarLimites()`.
     // franja horaria (solo worker)
     if (auto && !force && !withinHoursWindow(cfg)) continue;
     // cap diario (solo auto)
@@ -346,6 +341,7 @@ export function getNextPublishAccountId(publicationAccountId = null, accountSett
 async function runGroupPublish({
   runId = null, auto = false, force = false, ids = [], mode = null, debug = false,
   runNow = false, origen = 'manual', accountOverride = null, accountId = null,
+  allowDuplicateDestinations = [],
 } = {}) {
   const cfg = getAutopublishConfig();
   // El lote va en el reloj de agenda, no en el worker con límites. `grupos_por_post`
@@ -460,12 +456,33 @@ async function runGroupPublish({
     const results = [];
     const temps = [];
     let pausedByMaster = false;
+    const overrides = new Set(allowDuplicateDestinations
+      .filter(x => ['A', 'B'].includes(String(x.account_id || '').toUpperCase()))
+      .map(x => `${String(x.account_id).toUpperCase()}:${x.id}`));
     for (const item of items) {
       // Corte a mitad de corrida: si el usuario apagó el interruptor mientras
       // corría, NO se procesa el siguiente ítem.
       if (!getMasterConfig().on) {
         pausedByMaster = true;
         break;
+      }
+      if (!overrides.has(`${cuenta}:${item.id}`)) {
+        const [bloqueo] = buscarBloqueosDuplicado(
+          [{ ...item, dedupe_account_id: cuenta }],
+          agendaCfg,
+        );
+        if (bloqueo) {
+          const row = {
+            item_id: item.id,
+            group: item.group_name,
+            status: 'blocked_duplicate',
+            message: `Pendiente hasta ${bloqueo.blocked_until}`,
+            duplicate_block: bloqueo,
+          };
+          runState.results.push(row);
+          runState.done += 1;
+          continue;
+        }
       }
       runState.current_group = item.group_name;
       // El reloj del gap arranca AQUÍ, cuando el post empieza a escribirse, y no
@@ -653,7 +670,7 @@ export function logFinCorrida(r, estado = null) {
  */
 export function startGroupPublish({
   auto, force = false, ids = [], mode = null, debug = false, runNow = false,
-  origen = null, accountOverride = null,
+  origen = null, accountOverride = null, allowDuplicateDestinations = [],
 } = {}) {
   // Interruptor maestro: llave general de todo el publicador. Si está apagado
   // no arranca NADA, ni lo automático ni un clic en "Publicar ahora": esa es la
@@ -679,6 +696,50 @@ export function startGroupPublish({
   const cuenta = ['A', 'B'].includes(override)
     ? override
     : getNextPublishAccountId(accountSeed[0]?.account_id, accountSettings);
+  const perPublication = String(accountSettings.modo || '').toLowerCase() === 'por_publicacion';
+  const candidatosCuenta = perPublication
+    ? accountSeed.filter(c => getPublicationAccountId(c.account_id, accountSettings) === cuenta)
+    : accountSeed;
+  const idsAutorizados = new Set(allowDuplicateDestinations
+    .filter(x => ['A', 'B'].includes(String(x.account_id || '').toUpperCase()))
+    .map(x => `${String(x.account_id).toUpperCase()}:${x.id}`));
+  const duplicateBlocks = buscarBloqueosDuplicado(
+    candidatosCuenta.map(c => ({ ...c, dedupe_account_id: cuenta })),
+    getAgendaConfig(),
+  );
+  const idsBloqueados = new Set(duplicateBlocks.map(x => x.id));
+  const idsDeCuenta = ids.filter(id => candidatosCuenta.some(c => c.id === id));
+  const idsFiltrados = ids.length
+    ? idsDeCuenta.filter(id => !idsBloqueados.has(id) || idsAutorizados.has(`${cuenta}:${id}`))
+    : ids;
+  if (!ids.length && candidatosCuenta.length
+      && candidatosCuenta.every(c => idsBloqueados.has(c.id) && !idsAutorizados.has(`${cuenta}:${c.id}`))) {
+    return {
+      accepted: false,
+      skipped: true,
+      reason: 'destinos dentro de la ventana anti-repetición',
+      duplicate_blocks: duplicateBlocks,
+    };
+  }
+  if (ids.length && !idsDeCuenta.length) {
+    return { accepted: false, skipped: true, reason: `no hay destinos pendientes para la cuenta ${cuenta}` };
+  }
+  if (idsDeCuenta.length && duplicateBlocks.length && !idsFiltrados.length
+      && idsDeCuenta.every(id => idsBloqueados.has(id) && !idsAutorizados.has(`${cuenta}:${id}`))) {
+    return {
+      accepted: false,
+      skipped: true,
+      reason: 'destinos dentro de la ventana anti-repetición',
+      duplicate_blocks: duplicateBlocks,
+    };
+  }
+  ids = idsFiltrados;
+  const overridesValidos = [...idsAutorizados]
+    .filter(key => key.startsWith(`${cuenta}:`) && candidatosCuenta.some(c => c.id === key.slice(2)))
+    .map(key => {
+      const separator = key.indexOf(':');
+      return { account_id: key.slice(0, separator), id: key.slice(separator + 1) };
+    });
   if (runningAccounts.has(cuenta)) {
     return {
       accepted: false,
@@ -686,6 +747,7 @@ export function startGroupPublish({
       reason: `Ya hay una corrida de publicador en curso para la cuenta ${cuenta}`,
       current: currentRuns.get(cuenta),
       lastResult: lastResults.get(cuenta),
+      ...(duplicateBlocks.length ? { duplicate_blocks: duplicateBlocks } : {}),
     };
   }
 
@@ -717,6 +779,7 @@ export function startGroupPublish({
   // fire-and-forget: los errores ya quedan en lastResult/currentRun
   runGroupPublish({
     auto: isAuto, force, ids, mode, debug, runId, runNow, origen: quien, accountOverride, accountId: cuenta,
+    allowDuplicateDestinations: overridesValidos,
   }).catch((err) => {
     console.error('[publish] corrida falló:', err);
     const result = { ok: false, error: err.message.slice(0, 300), started };
@@ -733,7 +796,13 @@ export function startGroupPublish({
     currentRuns.delete(cuenta);
   });
 
-  return { accepted: true, runId, started, total: ids.length || cfg.worker_batch };
+  return {
+    accepted: true,
+    runId,
+    started,
+    total: ids.length || cfg.worker_batch,
+    ...(duplicateBlocks.length ? { duplicate_blocks: duplicateBlocks } : {}),
+  };
 }
 
 /**

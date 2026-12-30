@@ -3,6 +3,7 @@ import { showToast, confirmDialog, openModal, closeModal, setModalCloseGuard } f
 
 let currentContainer = null;
 let currentSettings = null;
+let activeSettingsPanel = 'exchange';
 
 export async function render(container) {
   currentContainer = container;
@@ -23,6 +24,158 @@ export async function render(container) {
   } catch (err) {
     container.innerHTML = `<div class="empty-state"><h3>Error</h3><p>${err.message}</p></div>`;
   }
+}
+
+function organizarConfiguracion(container) {
+  const page = container.querySelector('.page');
+  const header = page?.querySelector('.page-header');
+  const exchangeCard = page?.querySelector('#settings-form')?.closest('.card');
+  const passwordCard = page?.querySelector('#change-password-form')?.closest('.card');
+  const publishForm = page?.querySelector('#publish-template-form');
+  const publishCard = publishForm?.closest('.card');
+  const accountsCard = page?.querySelector('#cuentas-form')?.closest('.card');
+  const textMethodCard = page?.querySelector('#metodo-texto-form')?.closest('.card');
+  const timingsCard = page?.querySelector('#tiempos-form')?.closest('.card');
+  const categoriesCard = page?.querySelector('#btn-add-category')?.closest('.card');
+  const infoCard = [...(page?.querySelectorAll('.card') || [])].find(card =>
+    [...card.children].some(child => child.tagName === 'H3' && child.textContent.trim() === 'Info')
+  );
+  if (!page || !header || !exchangeCard || !infoCard || !passwordCard || !publishForm
+      || !publishCard || !accountsCard || !textMethodCard || !timingsCard || !categoriesCard) {
+    throw new Error('No se pudieron organizar todos los apartados de Configuración.');
+  }
+
+  const formChildren = [...publishForm.children];
+  const templateFields = formChildren.find(child => child.classList.contains('form-group'));
+  const findPublishSection = name => formChildren.find(child => child.querySelector(`[name="${name}"]`));
+  const aiSection = findPublishSection('ai_enabled');
+  const facebookSection = findPublishSection('fb_page_id');
+  const masterSection = findPublishSection('ms_on');
+  const agendaSection = findPublishSection('ag_auto');
+  const workerSection = findPublishSection('ap_enabled');
+  const rankingSection = findPublishSection('rk_auto_enabled');
+  const publishActions = formChildren.find(child => child.classList.contains('form-actions'));
+  if (![templateFields, aiSection, facebookSection, masterSection, agendaSection, workerSection, rankingSection, publishActions].every(Boolean)) {
+    throw new Error('Faltan controles en el formulario de publicación de Configuración.');
+  }
+
+  const makePanel = (id, label, content, card = null) => {
+    const panel = document.createElement('section');
+    panel.className = 'settings-panel';
+    panel.id = `settings-panel-${id}`;
+    panel.dataset.settingsPanel = id;
+    panel.setAttribute('aria-label', label);
+    panel.hidden = true;
+    if (card) {
+      card.style.marginTop = '0';
+      panel.appendChild(card);
+    } else {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'card';
+      wrapper.appendChild(content);
+      panel.appendChild(wrapper);
+    }
+    return panel;
+  };
+
+  const publishPanel = (id, label, content, useTemplateCard = false) => {
+    if (useTemplateCard) {
+      publishCard.style.marginTop = '0';
+      publishCard.append(content);
+      return makePanel(id, label, null, publishCard);
+    }
+    const panel = makePanel(id, label, content);
+    return panel;
+  };
+
+  publishForm.remove();
+  publishCard.append(templateFields, aiSection, facebookSection);
+  const templatePanel = makePanel('template', 'Plantilla de publicación y generación con IA', null, publishCard);
+  const masterPanel = publishPanel('master', 'Interruptor maestro del publicador', masterSection);
+  const agendaPanel = publishPanel('agenda', 'Disparador por fecha', agendaSection);
+  const workerPanel = publishPanel('worker', 'Worker con límites', workerSection);
+  const rankingPanel = publishPanel('ranking', 'Ranking de grupos', rankingSection);
+  publishActions.classList.add('settings-publish-actions');
+  publishForm.classList.add('settings-publish-form');
+  publishForm.append(templatePanel, masterPanel, agendaPanel, workerPanel, rankingPanel, publishActions);
+
+  const panelDefinitions = [
+    ['exchange', 'Tipo de cambio', exchangeCard],
+    ['info', 'Info', infoCard],
+    ['password', 'Cambiar contraseña', passwordCard],
+    ['template', 'Plantilla de publicación · IA opcional', null],
+    ['master', 'Interruptor maestro del publicador', null],
+    ['agenda', 'Disparador por fecha', null],
+    ['worker', 'Worker con límites (opcional)', null],
+    ['ranking', 'Ranking de grupos', null],
+    ['accounts', 'Cuentas de Facebook (A y B)', accountsCard],
+    ['text-method', 'Técnica para poner el texto', textMethodCard],
+    ['timings', 'Tiempos del publicador', timingsCard],
+    ['categories', 'Categorías de productos', categoriesCard],
+  ];
+
+  const layout = document.createElement('div');
+  layout.className = 'settings-layout';
+  const sidebar = document.createElement('aside');
+  sidebar.className = 'settings-sidebar';
+  sidebar.innerHTML = `
+    <div class="settings-sidebar__header">
+      <h2>Ajustes</h2>
+      <span>${panelDefinitions.length} apartados</span>
+    </div>
+    <nav class="settings-sidebar__list" aria-label="Apartados de configuración">
+      ${panelDefinitions.map(([id, label]) => `
+        <button type="button" class="settings-sidebar__item" data-settings-target="${id}"
+          aria-controls="settings-panel-${id}" aria-pressed="false">${label}</button>
+      `).join('')}
+    </nav>`;
+
+  const content = document.createElement('div');
+  content.className = 'settings-content';
+  const panels = new Map([
+    ['exchange', makePanel('exchange', 'Tipo de cambio', null, exchangeCard)],
+    ['info', makePanel('info', 'Info', null, infoCard)],
+    ['password', makePanel('password', 'Cambiar contraseña', null, passwordCard)],
+    ['template', templatePanel],
+    ['master', masterPanel],
+    ['agenda', agendaPanel],
+    ['worker', workerPanel],
+    ['ranking', rankingPanel],
+    ['accounts', makePanel('accounts', 'Cuentas de Facebook (A y B)', null, accountsCard)],
+    ['text-method', makePanel('text-method', 'Técnica para poner el texto', null, textMethodCard)],
+    ['timings', makePanel('timings', 'Tiempos del publicador', null, timingsCard)],
+    ['categories', makePanel('categories', 'Categorías de productos', null, categoriesCard)],
+  ]);
+
+  for (const [id] of panelDefinitions) {
+    if (['template', 'master', 'agenda', 'worker', 'ranking'].includes(id)) continue;
+    content.appendChild(panels.get(id));
+  }
+  content.appendChild(publishForm);
+
+  layout.append(sidebar, content);
+  page.replaceChildren(header, layout);
+
+  const activatePanel = id => {
+    if (!panels.has(id)) return;
+    activeSettingsPanel = id;
+    for (const [panelId, panel] of panels) panel.hidden = panelId !== id;
+    publishForm.hidden = !['template', 'master', 'agenda', 'worker', 'ranking'].includes(id);
+    sidebar.querySelectorAll('[data-settings-target]').forEach(button => {
+      const selected = button.dataset.settingsTarget === id;
+      button.classList.toggle('is-active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    if (['master', 'agenda', 'worker', 'ranking'].includes(id)) {
+      const details = panels.get(id).querySelector('details');
+      if (details) details.open = true;
+    }
+  };
+
+  sidebar.querySelectorAll('[data-settings-target]').forEach(button => {
+    button.addEventListener('click', () => activatePanel(button.dataset.settingsTarget));
+  });
+  activatePanel(activeSettingsPanel);
 }
 
 // Límite numérico para los campos del disparador por fecha.
@@ -431,7 +584,7 @@ function renderPage(container, settings, categories, status) {
       <div class="page-header">
         <div>
           <h1>Configuración</h1>
-          <p>Tipo de cambio, categorías y texto de publicación</p>
+          <p>Administra los parámetros de la tienda, las cuentas y las publicaciones</p>
         </div>
       </div>
 
@@ -662,8 +815,9 @@ function renderPage(container, settings, categories, status) {
                   </select>
                 </div>
                 <small style="color:var(--text-muted);font-size:.72rem;display:block;margin-top:2px">
-                  0 desactiva la guardia: el duplicado se cancela solo y queda esperando
-                  decisión tuya en el calendario. Podés elegir minutos u horas.
+                  Bloquea el envío en la misma cuenta y grupo hasta que venza el plazo; no cancela
+                  el destino. En la vista del día podés anularlo explícitamente. 0 desactiva la regla.
+                  Podés elegir minutos u horas.
                 </small>
               </div>
               <div class="form-group">
@@ -871,6 +1025,8 @@ function renderPage(container, settings, categories, status) {
 
     </div>
   `;
+
+  organizarConfiguracion(container);
 
   const dedupeInput = document.getElementById('ag-dedupe');
   const dedupeUnitInput = document.getElementById('ag-dedupe-unit');

@@ -5,6 +5,7 @@ import { getDB } from '../../db/database.js';
 import { fechaMs, toIsoUtc } from './util.js';
 import { DEFAULT_AGENDA } from './config.js';
 import { attemptTimesSince, countAttemptsSince, lastAttemptInfo, lastAttemptGapMs } from './estado.js';
+import { fillTemplateText } from './textTemplates.js';
 
 // Todo lo de acá gira alrededor de una idea: el disparador por fecha NO puede
 // convertir un día de 190 destinos en 17 publicaciones por hora. Facebook no
@@ -225,18 +226,42 @@ export function cuantosPorTick({ decision }) {
 }
 
 // ------------------------------------------------------- anti-duplicado ---
-//
-// El 2026-10-03, con el día duplicado, el mismo texto llegó a "DE TODO EN
-// REMEDIOS" tres veces en 7 minutos y a otros grupos dos veces en la hora. No es
-// un problema de Facebook: es un problema de que la cola tenía el triple de lo
-// que debía y nadie miraba qué se había mandado ya. Con `dedupe_hours` en 0 la
-// guardia se apaga entera (para quien quiera publicar el mismo texto a propósito
-// en el mismo grupo).
 
-/** Clave de comparación: mismo grupo + mismo texto, sin que estorben acentos, espacios ni mayúsculas. */
-export function claveDuplicado(grupo, texto) {
-  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  return `${norm(grupo)}\u0000${norm(texto).slice(0, 400)}`;
+function normalizarTextoDuplicado(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function idGrupoFacebook(url) {
+  const match = String(url || '').match(/\/groups\/(\d+)(?:[/?#]|$)/i);
+  return match ? match[1] : '';
+}
+
+function urlGrupoCanonica(url) {
+  try {
+    const parsed = new URL(String(url));
+    const host = parsed.hostname.toLowerCase().replace(/^(www\.|m\.)/, '');
+    const path = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    return `${host}${path}`;
+  } catch {
+    return '';
+  }
+}
+
+function mismoGrupo(a, b) {
+  const idA = idGrupoFacebook(a.group_url);
+  const idB = idGrupoFacebook(b.group_url);
+  if (idA && idB) return idA === idB;
+
+  const urlA = urlGrupoCanonica(a.group_url);
+  const urlB = urlGrupoCanonica(b.group_url);
+  if (urlA && urlB) return urlA === urlB;
+
+  return normalizarTextoDuplicado(a.group_name) === normalizarTextoDuplicado(b.group_name);
 }
 
 function cuentaValida(value) {
@@ -244,120 +269,93 @@ function cuentaValida(value) {
   return cuenta === 'A' || cuenta === 'B' ? cuenta : null;
 }
 
-function guardarMasReciente(map, key, fila) {
-  const anterior = map.get(key);
-  if (!anterior || String(fila.published_at) > String(anterior.published_at)) {
-    map.set(key, fila);
-  }
-}
-
-function etiquetaVentanaDuplicados(horas) {
-  const minutos = Math.max(0, Math.round(horas * 60));
-  const partes = [];
-  const horasCompletas = Math.floor(minutos / 60);
-  const minutosRestantes = minutos % 60;
-  if (horasCompletas) partes.push(`${horasCompletas} h`);
-  if (minutosRestantes) partes.push(`${minutosRestantes} min`);
-  return partes.join(' ') || '0 min';
-}
-
 /**
- * Aparta los destinos que repiten un texto que ya salió en ese grupo hace poco.
- *
- * No borra nada: los deja en 'cancelled' con la hora del envío anterior en las
- * notas, para que el usuario vea la decisión y pueda revertirla desde el
- * calendario. Escribir en vez de omitir en silencio importa: si se omitiera sin
- * rastro, la cola parecería más corta y nadie sabría que hubo un descarte.
- *
- * Recibe `db` como parámetro (no usa el getDB() del módulo) para poder testear
- * la política contra una base en memoria, igual que hace duplicarDia.js.
+ * Devuelve los destinos que no se deben enviar todavía. No modifica la cola:
+ * siguen pendientes y se vuelven a evaluar en cada tick hasta que venza la
+ * ventana o el usuario autorice expresamente esa publicación.
  */
-export function marcarDuplicadosEn(db, candidatos, cfg, ahoraMs = Date.now()) {
-  const horas = Math.max(0, Number(cfg?.dedupe_hours) || 0);
-  if (!horas || !candidatos.length) return { omitidos: 0, ids: [] };
-  const desde = new Date(ahoraMs - horas * 3600000).toISOString();
-  const desdeSql = desde.replace('T', ' ');
-  const yaSalieron = db.prepare(`
-    SELECT pq.group_name,
+export function buscarBloqueosDuplicadoEn(db, candidatos, cfg, ahoraMs = Date.now()) {
+  const horas = Number(cfg?.dedupe_hours);
+  const ventanaMs = Number.isFinite(horas) && horas > 0 ? horas * 3600000 : 0;
+  if (!ventanaMs || !candidatos.length) return [];
+
+  const desdeSql = new Date(ahoraMs - ventanaMs).toISOString().replace('T', ' ');
+  const publicadas = db.prepare(`
+    SELECT pq.group_name, pq.group_url,
            COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) AS account_id,
-           COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto, pq.published_at
+           COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto,
+           p.publish_text, p.product_name, pd.price AS product_price,
+           pq.published_at AS observed_at, 0 AS uncertain
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
+    LEFT JOIN products pd ON pd.id = p.product_id
     WHERE pq.status = 'published' AND pq.published_at IS NOT NULL
       AND replace(pq.published_at,'T',' ') >= ?
   `).all(desdeSql);
 
-  // Los resultados 'revisar' (el clic se hizo pero no se pudo confirmar el envío:
-  // típico de internet lento) NO quedan 'published', pero el post PUEDE haber
-  // salido. Se cuentan como "posiblemente publicado" para no mandarlo dos veces:
-  // es preferible un falso duplicado evitado que dos posts iguales en el grupo.
-  // Se usa `updated_at` porque `published_at` es NULL en estas filas.
-  const posibles = db.prepare(`
-    SELECT pq.group_name,
+  const inciertas = db.prepare(`
+    SELECT pq.group_name, pq.group_url,
            COALESCE(NULLIF(pq.account_id,''), NULLIF(p.account_id,'')) AS account_id,
            COALESCE(NULLIF(pq.variant_text,''), p.publish_text, '') AS texto,
-           pq.updated_at AS published_at
+           p.publish_text, p.product_name, pd.price AS product_price,
+           pq.updated_at AS observed_at, 1 AS uncertain
     FROM publication_queue pq
     LEFT JOIN publications p ON p.id = pq.publication_id
+    LEFT JOIN products pd ON pd.id = p.product_id
     WHERE pq.notes LIKE '%auto:revisar%'
       AND replace(pq.updated_at,'T',' ') >= ?
   `).all(desdeSql);
 
-  for (const r of posibles) yaSalieron.push(r);
+  const historial = [...publicadas, ...inciertas];
+  const bloqueos = [];
+  for (const candidato of candidatos) {
+    const texto = normalizarTextoDuplicado(fillTemplateText(
+      candidato.variant_text || candidato.publish_text,
+      candidato,
+      new Date(ahoraMs),
+    ));
+    if (!texto) continue;
 
-  const vistos = new Map();
-  const vistosPorCuenta = new Map();
-  for (const r of yaSalieron) {
-    const k = claveDuplicado(r.group_name, r.texto);
-    guardarMasReciente(vistos, k, r);
-    const cuenta = cuentaValida(r.account_id);
-    if (cuenta) guardarMasReciente(vistosPorCuenta, `${cuenta}\u0001${k}`, r);
-  }
-
-  const omitidos = [];
-  for (const c of candidatos) {
-    const texto = c.variant_text || c.publish_text || '';
-    if (!String(texto).trim()) continue;
-    const k = claveDuplicado(c.group_name, texto);
-    const cuenta = cuentaValida(c.dedupe_account_id ?? c.account_id);
-    const prev = cuenta ? vistosPorCuenta.get(`${cuenta}\u0001${k}`) : vistos.get(k);
-    if (!prev) continue;
-    const cuando = fechaMs(prev.published_at);
-    const haceMin = Number.isNaN(cuando) ? null : Math.round((ahoraMs - cuando) / 60000);
-    const nota = `omitido por duplicado: este mismo texto ya se publicó en este grupo`
-      + (haceMin !== null ? ` hace ${haceMin} min` : '')
-      + (cuenta ? ` en la cuenta ${cuenta}` : '')
-      + ` (límite ${etiquetaVentanaDuplicados(horas)}). Si lo querés igual, reprogramalo desde el calendario.`;
-    try {
-      // El `AND status = 'pending'` es lo que impide pisar un destino que el
-      // usuario ya resolvió entre que se armó la lista y se escribió esto. Por
-      // eso el conteo mira las filas REALES que cambió el UPDATE y no las que
-      // se intentaron: si se contaran las candidatas, el tick informaría "3
-      // duplicados apartados" con dos que siguen en 'pending' como estaban, y
-      // además los sacaría de la lista de este tick sin motivo.
-      const cambiadas = db.prepare(`
-        UPDATE publication_queue
-        SET status = 'cancelled',
-            notes = TRIM(COALESCE(notes,'') || ' | ' || ?),
-            updated_at = datetime('now')
-        WHERE id = ? AND status = 'pending'
-      `).run(nota, c.id);
-      if (cambiadas) omitidos.push(c.id);
-    } catch (err) {
-      console.error('[agenda] no se pudo apartar un duplicado:', err.message);
+    const cuenta = cuentaValida(candidato.dedupe_account_id ?? candidato.account_id);
+    let anterior = null;
+    for (const fila of historial) {
+      const observedMs = fechaMs(fila.observed_at);
+      const textoAnterior = normalizarTextoDuplicado(fillTemplateText(
+        fila.texto,
+        fila,
+        Number.isNaN(observedMs) ? new Date(ahoraMs) : new Date(observedMs),
+      ));
+      if (textoAnterior !== texto || !mismoGrupo(candidato, fila)) continue;
+      const cuentaAnterior = cuentaValida(fila.account_id);
+      // Si el historial no conserva la cuenta, bloquea ambas por seguridad:
+      // no hay forma fiable de atribuir esa publicación a A o B.
+      if (cuenta && cuentaAnterior && cuenta !== cuentaAnterior) continue;
+      if (!anterior || observedMs > fechaMs(anterior.observed_at)) anterior = fila;
     }
+
+    if (!anterior) continue;
+    const anteriorMs = fechaMs(anterior.observed_at);
+    if (Number.isNaN(anteriorMs)) continue;
+    const desbloqueoMs = anteriorMs + ventanaMs;
+    if (ahoraMs >= desbloqueoMs) continue;
+
+    bloqueos.push({
+      id: candidato.id,
+      group_name: candidato.group_name,
+      account_id: cuenta,
+      previous_account_id: cuentaValida(anterior.account_id),
+      previous_at: new Date(anteriorMs).toISOString(),
+      blocked_until: new Date(desbloqueoMs).toISOString(),
+      remaining_ms: desbloqueoMs - ahoraMs,
+      uncertain: !!anterior.uncertain,
+    });
   }
-  return { omitidos: omitidos.length, ids: omitidos };
+  return bloqueos;
 }
 
-/** Envoltorio con la base del servidor, para el tick. */
-export function marcarDuplicados(candidatos, cfg, ahoraMs = Date.now()) {
-  try {
-    return marcarDuplicadosEn(getDB(), candidatos, cfg, ahoraMs);
-  } catch (err) {
-    console.error('[agenda] no se pudo revisar duplicados:', err.message);
-    return { omitidos: 0, ids: [] };
-  }
+/** Envoltorio con la base del servidor. Los errores se propagan para fallar cerrado. */
+export function buscarBloqueosDuplicado(candidatos, cfg, ahoraMs = Date.now()) {
+  return buscarBloqueosDuplicadoEn(getDB(), candidatos, cfg, ahoraMs);
 }
 
 /**

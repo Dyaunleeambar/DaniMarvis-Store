@@ -1,5 +1,5 @@
 import { api } from '../db/api.js';
-import { formatUSD, formatCommission, formatDate, formatDateTime, textoComisiones, ingresosDeVentas, sumarComisiones } from '../utils/utils.js';
+import { formatUSD, formatCommission, formatDate, formatDateTime, textoComisiones, ingresosDeVentas, sumarComisiones, sumarUnidadesEntregadas } from '../utils/utils.js';
 import { openModal, showToast } from '../core/app.js';
 
 let monthlyDetailsRequest = 0;
@@ -96,6 +96,7 @@ async function openMonthlySales(month) {
       usd: paid.usd + pending.usd,
       mn: paid.mn + pending.mn,
     });
+    const units = sumarUnidadesEntregadas(sales);
 
     openModal(`
       <div data-month-sales="${month}">
@@ -103,7 +104,7 @@ async function openMonthlySales(month) {
           <div>
             <h2>Ventas de ${escHtml(label)}</h2>
             <p style="font-size:.82rem;color:var(--text-muted);margin-top:4px">
-              ${sales.length} venta${sales.length === 1 ? '' : 's'} · Comisiones: ${commissions}
+              ${units} ventas · Comisiones: ${commissions}
             </p>
           </div>
           <button class="modal-close" onclick="closeModal()" aria-label="Cerrar">&times;</button>
@@ -112,11 +113,12 @@ async function openMonthlySales(month) {
           ? '<div class="empty-state" style="padding:24px"><p>No hay ventas registradas para este mes.</p></div>'
           : `<div class="table-wrap">
               <table>
-                <thead><tr><th>Producto</th><th>Cliente</th><th>Total</th><th>Comisión</th><th>Entrega</th><th>Fecha</th></tr></thead>
+                <thead><tr><th>Producto</th><th>Cant.</th><th>Cliente</th><th>Total</th><th>Comisión</th><th>Entrega</th><th>Fecha</th></tr></thead>
                 <tbody>
                   ${sales.map(s => `
                     <tr>
                       <td>${escHtml(s.product_name || '—')}</td>
+                      <td>${escHtml(s.quantity ?? 1)}</td>
                       <td>${escHtml(s.client_name || '—')}</td>
                       <td class="amount">${formatUSD(s.total_amount)}</td>
                       <td class="amount">${s.delivery_status === 'cancelled' ? '—' : formatCommission(s.commission_amount, s.commission_currency || 'USD')}</td>

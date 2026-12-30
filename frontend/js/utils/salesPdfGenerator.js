@@ -1,5 +1,5 @@
 import { sanitize } from './pdfGenerator.js';
-import { sumarComisiones, ingresosDeVentas, textoComisiones } from './utils.js';
+import { sumarComisiones, ingresosDeVentas, textoComisiones, sumarUnidadesEntregadas, sumarUnidadesNoCanceladas } from './utils.js';
 
 const DELIVERY_LABELS = {
   pending: 'Pendiente',
@@ -34,8 +34,6 @@ export function generateSalesPDF(sales, options = {}) {
   const excludeCancelled = options.excludeCancelled !== false;
 
   const all = sales.filter(s => !excludeCancelled || s.delivery_status !== 'cancelled');
-  const cancelledCount = excludeCancelled ? sales.length - all.length : 0;
-
   const doc = new JsPDF({ orientation: 'landscape' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -72,13 +70,13 @@ export function generateSalesPDF(sales, options = {}) {
     const ingresosTxt = textoComisiones(ingresosDeVentas(all), fmtUSD, (n) => fmtCommission(n, 'MN'));
     const pending = sumarComisiones(all, false);
     const pendingTxt = textoComisiones(pending, fmtUSD, (n) => fmtCommission(n, 'MN'));
-    const delivered = all.filter(v => v.delivery_status === 'delivered').length;
+    const units = sumarUnidadesEntregadas(all);
 
     const lines = [
-      `Ventas: ${all.length}${cancelledCount > 0 ? `  ·  Canceladas excluidas: ${cancelledCount}` : ''}`,
+      `Ventas: ${units}`,
       `Ingresos totales (comisiones cobradas): ${ingresosTxt}`,
       `Comisiones pendientes: ${pendingTxt}`,
-      `Entregadas: ${delivered}  ·  Enviadas: ${all.filter(v => v.delivery_status === 'shipped').length}  ·  Pendientes: ${all.filter(v => v.delivery_status === 'pending').length}`,
+      `Unidades entregadas: ${units}  ·  Unidades enviadas: ${sumarUnidadesNoCanceladas(all.filter(v => v.delivery_status === 'shipped'))}  ·  Unidades pendientes: ${sumarUnidadesNoCanceladas(all.filter(v => v.delivery_status === 'pending'))}`,
     ];
 
     doc.setFont('helvetica', 'bold');
@@ -93,7 +91,7 @@ export function generateSalesPDF(sales, options = {}) {
     startY += 22;
   }
 
-  const headers = ['Fecha', 'Producto', 'Proveedor', 'Cliente', 'Télefono', 'Cant', 'Total USD', 'Total MN', 'Comisión', 'Pagada', 'Entrega'];
+  const headers = ['Fecha', 'Producto', 'Proveedor', 'Cliente', 'Método de envío', 'Cant', 'Total USD', 'Total MN', 'Comisión', 'Pagada', 'Entrega'];
   const colWidths = [22, 46, 30, 34, 24, 9, 20, 26, 20, 15, 20];
 
   const rows = all.map(s => {
@@ -103,7 +101,7 @@ export function generateSalesPDF(sales, options = {}) {
       s.product_name || '—',
       s.provider_name || '—',
       clientName,
-      s.client_phone || '—',
+      s.delivery_method || '—',
       String(s.quantity ?? ''),
       fmtUSD(s.total_amount || 0),
       fmtMN(s.total_amount || 0, s.exchange_rate || exchangeRate),
@@ -165,7 +163,7 @@ export function generateSalesPDF(sales, options = {}) {
   doc.setFontSize(10);
   doc.setTextColor(60, 60, 60);
   doc.text(
-    sanitize(`Total: ${all.length} venta(s)  ·  Ingresos (comisiones cobradas): ${ingresosPie}`),
+    sanitize(`Total: ${sumarUnidadesEntregadas(all)} ventas  ·  Ingresos (comisiones cobradas): ${ingresosPie}`),
     14,
     pageH - 5
   );

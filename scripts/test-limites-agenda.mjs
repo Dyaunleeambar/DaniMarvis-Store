@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import { abrirMemoria } from './helpers/sqljs.mjs';
 import {
-  evaluarLimites, cuantosPorTick, claveDuplicado, marcarDuplicadosEn,
+  evaluarLimites, cuantosPorTick, buscarBloqueosDuplicadoEn,
   parsePosterDiag, classifyFailure, esFalloTransitorio, shouldAutoRetry, notaLote, logFinCorrida,
   elegirAnclaIntento, CAUSAS, DEFAULT_AGENDA, decisionActual,
 } from '../backend/lib/groupPublisher/index.js';
@@ -171,23 +171,14 @@ console.log('\n2. cuántos destinos saca un tick');
   ok('sin decisión no saca nada', cuantosPorTick({}) === 0);
 }
 
-// ── 3. la clave de duplicado ─────────────────────────────────────────────────
-console.log('\n3. claveDuplicado: cuándo dos textos son el mismo');
-{
-  const a = claveDuplicado('Revolico Cienfuegos', '  SE  VENDE   producto  ');
-  const b = claveDuplicado('revolico cienfuegos', 'se vende producto');
-  ok('espacios, mayúsculas y acentos no cuentan', a === b);
-  ok('el grupo distinto NO es duplicado', claveDuplicado('Grupo A', 'x') !== claveDuplicado('Grupo B', 'x'));
-  ok('el texto distinto NO es duplicado', claveDuplicado('Grupo A', 'x') !== claveDuplicado('Grupo A', 'y'));
-  ok('texto vacío no revienta', typeof claveDuplicado('Grupo A', null) === 'string');
-}
-
-// ── 4. la guardia de duplicados contra la base ──────────────────────────────
-console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
+// ── 3. bloqueo por cuenta, grupo y ventana ────────────────────────────────────
+console.log('\n3. bloqueos anti-repetición: exactitud, cuenta y estado pendiente');
 {
   const ESQUEMA = `
+    CREATE TABLE products (id TEXT PRIMARY KEY, price REAL);
     CREATE TABLE publications (
-      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]', account_id TEXT
+      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]', account_id TEXT,
+      product_id TEXT, product_name TEXT
     );
     CREATE TABLE publication_queue (
       id TEXT PRIMARY KEY, publication_id TEXT, group_name TEXT NOT NULL,
@@ -200,183 +191,104 @@ console.log('\n4. marcarDuplicadosEn: aparta lo repetido y deja lo demás');
   `;
   const { db } = await abrirMemoria(ESQUEMA);
   const ahora = Date.UTC(2026, 9, 3, 15, 0, 0);
-  const iso = (ms) => new Date(ms).toISOString();
+  const iso = ms => new Date(ms).toISOString();
+  const ventana = { ...CFG, dedupe_hours: 5 / 60 };
 
   db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p1', 'SE VENDE CASA')").run();
-  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p2', 'SE VENDE AUTO')").run();
-
-  // Ya publicado hace 1 h en dos grupos distintos.
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
-              VALUES ('viejo1', 'p1', 'Grupo A', 'published', ?)`).run(iso(ahora - 1 * 3600000));
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
-              VALUES ('viejo2', 'p1', 'Grupo B', 'published', ?)`).run(iso(ahora - 1 * 3600000));
-  // Publicado hace 20 h: fuera de la ventana de 6 h.
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
-              VALUES ('reciente', 'p1', 'Grupo C', 'published', ?)`).run(iso(ahora - 20 * 3600000));
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, group_url, account_id, status, published_at)
+    VALUES ('previo', 'p1', 'Nombre anterior', 'https://www.facebook.com/groups/12345/', 'A', 'published', ?)`)
+    .run(iso(ahora - 4 * MIN));
 
   const candidatos = [
-    { id: 'dup1', group_name: 'Grupo A', variant_text: 'se vende   CASA' },  // repetido hace 1 h
-    { id: 'dup2', group_name: 'Grupo B', variant_text: 'SE VENDE CASA' },     // repetido, otro grupo
-    { id: 'ok1', group_name: 'Grupo C', variant_text: 'SE VENDE CASA' },      // hace 20 h: ya no cuenta
-    { id: 'ok2', group_name: 'Grupo D', variant_text: 'SE VENDE CASA' },      // nunca se mandó
-    { id: 'ok3', group_name: 'Grupo A', variant_text: 'SE VENDE AUTO' },      // otro texto, mismo grupo
+    { id: 'bloqueado-a', group_name: 'Nombre actual', group_url: 'https://m.facebook.com/groups/12345?ref=share', variant_text: ' se vende   casa ', dedupe_account_id: 'A' },
+    { id: 'libre-b', group_name: 'Nombre actual', group_url: 'https://www.facebook.com/groups/12345', variant_text: 'SE VENDE CASA', dedupe_account_id: 'B' },
+    { id: 'otro-grupo', group_name: 'Nombre actual', group_url: 'https://www.facebook.com/groups/67890', variant_text: 'SE VENDE CASA', dedupe_account_id: 'A' },
   ];
-  for (const c of candidatos) {
-    db.prepare(`INSERT INTO publication_queue (id, group_name, variant_text, status)
-                VALUES (?, ?, ?, 'pending')`).run(c.id, c.group_name, c.variant_text);
-  }
+  const bloqueos = buscarBloqueosDuplicadoEn(db, candidatos, ventana, ahora);
+  ok('mismo ID de grupo, mismo texto y cuenta bloquea', bloqueos.length === 1 && bloqueos[0].id === 'bloqueado-a');
+  ok('la otra cuenta queda independiente', !bloqueos.some(x => x.id === 'libre-b'));
+  ok('un grupo distinto no se bloquea aunque conserve el nombre', !bloqueos.some(x => x.id === 'otro-grupo'));
+  ok('el bloqueo devuelve hora exacta de desbloqueo', bloqueos[0]?.blocked_until === iso(ahora + MIN));
+  ok('la comprobación no cambia estados ni cancela destinos',
+    db.prepare("SELECT status FROM publication_queue WHERE id = 'previo'").get().status === 'published');
+  ok('la regla desactivada con cero no bloquea',
+    buscarBloqueosDuplicadoEn(db, candidatos, { ...ventana, dedupe_hours: 0 }, ahora).length === 0);
+  ok('al llegar exactamente al límite se desbloquea',
+    buscarBloqueosDuplicadoEn(db, [candidatos[0]], ventana, ahora + MIN).length === 0);
 
-  const r = marcarDuplicadosEn(db, candidatos, CFG, ahora);
-  ok('aparta los 2 repetidos', r.omitidos === 2 && eq(r.ids.sort(), ['dup1', 'dup2']), JSON.stringify(r));
-  const estado = (id) => db.prepare('SELECT status FROM publication_queue WHERE id = ?').get(id)?.status;
-  ok('el repetido queda cancelado', estado('dup1') === 'cancelled');
-  ok('el de hace 20 h sigue pendiente', estado('ok1') === 'pending');
-  ok('el grupo nuevo sigue pendiente', estado('ok2') === 'pending');
-  ok('otro texto en el mismo grupo no se toca', estado('ok3') === 'pending');
+  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p2', 'SE VENDE CAFÉ')").run();
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, group_url, account_id, status, published_at)
+    VALUES ('acento', 'p2', 'Grupo', 'https://facebook.com/groups/555', 'A', 'published', ?)`)
+    .run(iso(ahora - MIN));
+  const textoConAcento = {
+    id: 'sin-acento', group_name: 'Otro nombre', group_url: 'https://facebook.com/groups/555/',
+    variant_text: 'SE VENDE CAFE', dedupe_account_id: 'A',
+  };
+  ok('tildes y espacios se normalizan al comparar',
+    buscarBloqueosDuplicadoEn(db, [textoConAcento], ventana, ahora).length === 1);
+  const textoLargo = 'x'.repeat(410);
+  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p-largo', ?)").run(`${textoLargo}A`);
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, account_id, status, published_at)
+    VALUES ('largo', 'p-largo', 'Grupo largo', 'A', 'published', ?)`)
+    .run(iso(ahora - MIN));
+  ok('se compara el texto completo y no solo un prefijo',
+    buscarBloqueosDuplicadoEn(db, [{
+      id: 'distinto-al-final', group_name: 'Grupo largo', variant_text: `${textoLargo}B`, dedupe_account_id: 'A',
+    }], ventana, ahora).length === 0);
 
-  const nota = db.prepare('SELECT notes FROM publication_queue WHERE id = ?').get('dup1').notes;
-  ok('la nota explica el motivo', /omitido por duplicado/.test(nota), nota);
-  ok('la nota dice hace cuánto se publicó', /hace 60 min/.test(nota), nota);
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, account_id, status, notes, updated_at)
+    VALUES ('incierta', 'p1', 'Grupo incierto', 'B', 'error', 'auto:revisar sin confirmación', ?)`)
+    .run(iso(ahora - MIN));
+  const incierta = buscarBloqueosDuplicadoEn(db, [{
+    id: 'esperar-incierta', group_name: 'Grupo incierto', variant_text: 'SE VENDE CASA', dedupe_account_id: 'B',
+  }], ventana, ahora);
+  ok('un resultado incierto también bloquea dentro del plazo', incierta.length === 1 && incierta[0].uncertain);
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, account_id, status, notes, updated_at)
+    VALUES ('error-declarado', 'p1', 'Grupo error', 'B', 'error', 'auto:error confirmado', ?)`)
+    .run(iso(ahora - MIN));
+  ok('un error confirmado no cuenta como publicación posible',
+    buscarBloqueosDuplicadoEn(db, [{
+      id: 'no-bloquear-error', group_name: 'Grupo error', variant_text: 'SE VENDE CASA', dedupe_account_id: 'B',
+    }], ventana, ahora).length === 0);
 
-  // El descarte no puede ser silencioso: si el destino desapareciera de la cola
-  // sin explicación, el usuario vería la agenda más corta y no sabría por qué.
-  ok('no borra la fila, solo le cambia el estado',
-    !!db.prepare('SELECT id FROM publication_queue WHERE id = ?').get('dup1'));
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, status, published_at)
+    VALUES ('sin-cuenta', 'p1', 'Grupo legado', 'published', ?)`)
+    .run(iso(ahora - MIN));
+  const legado = buscarBloqueosDuplicadoEn(db, [
+    { id: 'legado-a', group_name: 'Grupo legado', variant_text: 'SE VENDE CASA', dedupe_account_id: 'A' },
+    { id: 'legado-b', group_name: 'Grupo legado', variant_text: 'SE VENDE CASA', dedupe_account_id: 'B' },
+  ], ventana, ahora);
+  ok('un historial sin cuenta se bloquea conservadoramente para ambas',
+    legado.length === 2 && legado.every(x => x.previous_account_id === null));
 
-  // Con la guardia apagada no se aparta nada.
-  const antes = candidatos.map(c => estado(c.id)).join(',');
-  marcarDuplicadosEn(db, candidatos, { ...CFG, dedupe_hours: 0 }, ahora);
-  ok('con dedupe_hours 0 no aparta nada', candidatos.map(c => estado(c.id)).join(',') === antes);
-
-  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p5', 'TEXTO CINCO MINUTOS')").run();
-  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p6', 'TEXTO FUERA DE CINCO MINUTOS')").run();
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
-              VALUES ('p5-enviado', 'p5', 'Grupo 5 min', 'published', ?)`).run(iso(ahora - 4 * MIN));
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, published_at)
-              VALUES ('p6-enviado', 'p6', 'Grupo 6 min', 'published', ?)`).run(iso(ahora - 6 * MIN));
-  const candidatosMinutos = [
-    { id: 'dup5', group_name: 'Grupo 5 min', variant_text: 'TEXTO CINCO MINUTOS' },
-    { id: 'ok6', group_name: 'Grupo 6 min', variant_text: 'TEXTO FUERA DE CINCO MINUTOS' },
-  ];
-  for (const c of candidatosMinutos) {
-    db.prepare(`INSERT INTO publication_queue (id, group_name, variant_text, status)
-                VALUES (?, ?, ?, 'pending')`).run(c.id, c.group_name, c.variant_text);
-  }
-  const ventanaCincoMin = marcarDuplicadosEn(db, candidatosMinutos, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
-  ok('una ventana configurada en 5 minutos aparta el repetido de hace 4 min',
-    ventanaCincoMin.omitidos === 1 && ventanaCincoMin.ids[0] === 'dup5');
-  ok('un texto publicado hace 6 min queda fuera de la ventana',
-    db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('ok6').status === 'pending');
-
-  // Un destino que ya no está en 'pending' no se toca (no se pisa una decisión).
-  db.prepare("UPDATE publication_queue SET status = 'error' WHERE id = 'dup2'").run();
-  const r2 = marcarDuplicadosEn(db, [{ id: 'dup2', group_name: 'Grupo B', variant_text: 'SE VENDE CASA' }], CFG, ahora);
-  ok('un destino ya resuelto no se pisa', r2.omitidos === 0
-    && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('dup2').status === 'error');
-
-  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p-account', 'MISMO PRODUCTO')").run();
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, account_id, status, published_at)
-              VALUES ('publicado-a', 'p-account', 'Grupo Cuentas', 'A', 'published', ?)`)
-    .run(iso(ahora - 2 * MIN));
-  const candidatosPorCuenta = [
-    { id: 'repetido-a', group_name: 'Grupo Cuentas', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'A' },
-    { id: 'permitido-b', group_name: 'Grupo Cuentas', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'B' },
-  ];
-  for (const c of candidatosPorCuenta) {
-    db.prepare(`INSERT INTO publication_queue (id, group_name, variant_text, status)
-                VALUES (?, ?, ?, 'pending')`).run(c.id, c.group_name, c.variant_text);
-  }
-  const porCuenta = marcarDuplicadosEn(db, candidatosPorCuenta, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
-  ok('una publicación de A bloquea el mismo texto en A, no en B',
-    porCuenta.omitidos === 1
-      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('repetido-a').status === 'cancelled'
-      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('permitido-b').status === 'pending',
-    JSON.stringify(porCuenta));
-
-  db.prepare("INSERT INTO publications (id, publish_text, account_id) VALUES ('p-account-inferido', 'TEXTO HEREDADO', 'A')").run();
-  db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, published_at) VALUES ('historial-cuenta-inferida', 'p-account-inferido', 'Grupo heredado', 'published', ?)")
-    .run(iso(ahora - 2 * MIN));
-  const candidatosInferidos = [
-    { id: 'inferido-a', group_name: 'Grupo heredado', variant_text: 'TEXTO HEREDADO', dedupe_account_id: 'A' },
-    { id: 'inferido-b', group_name: 'Grupo heredado', variant_text: 'TEXTO HEREDADO', dedupe_account_id: 'B' },
-  ];
-  for (const c of candidatosInferidos) {
-    db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES (?, ?, ?, 'pending')")
-      .run(c.id, c.group_name, c.variant_text);
-  }
-  const cuentaInferida = marcarDuplicadosEn(db, candidatosInferidos, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
-  ok('si falta la cuenta en la cola, se infiere de la publicación y solo bloquea A',
-    cuentaInferida.omitidos === 1
-      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('inferido-a').status === 'cancelled'
-      && db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('inferido-b').status === 'pending',
-    JSON.stringify(cuentaInferida));
-
-  db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, published_at) VALUES ('historial-sin-cuenta', 'p-account', 'Grupo legado', 'published', ?)")
-    .run(iso(ahora - 2 * MIN));
-  const candidatosLegados = [
-    { id: 'candidato-legado-b', group_name: 'Grupo legado', variant_text: 'MISMO PRODUCTO', dedupe_account_id: 'B' },
-    { id: 'candidato-legado-desconocido', group_name: 'Grupo legado', variant_text: 'MISMO PRODUCTO' },
-  ];
-  for (const c of candidatosLegados) {
-    db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES (?, ?, ?, 'pending')")
-      .run(c.id, c.group_name, c.variant_text);
-  }
-  const legado = marcarDuplicadosEn(db, candidatosLegados, { ...CFG, dedupe_hours: 5 / 60 }, ahora);
-  ok('historial sin cuenta no bloquea una cuenta conocida distinta',
-    db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('candidato-legado-b').status === 'pending',
-    JSON.stringify(legado));
-  ok('un candidato sin cuenta conocida conserva la protección del historial legado',
-    db.prepare('SELECT status FROM publication_queue WHERE id = ?').get('candidato-legado-desconocido').status === 'cancelled',
-    JSON.stringify(legado));
+  db.prepare("INSERT INTO products (id, price) VALUES ('producto-a', 100)").run();
+  db.prepare(`INSERT INTO publications
+    (id, publish_text, product_id, product_name) VALUES ('p-plantilla', 'Oferta {NOMBRE}', 'producto-a', 'Ventilador')`).run();
+  db.prepare(`INSERT INTO publication_queue
+    (id, publication_id, group_name, account_id, status, published_at, variant_text)
+    VALUES ('plantilla-previa', 'p-plantilla', 'Grupo plantilla', 'A', 'published', ?, '{NOMBRE} en oferta')`)
+    .run(iso(ahora - MIN));
+  const plantillaExacta = buscarBloqueosDuplicadoEn(db, [{
+    id: 'mismo-texto-renderizado',
+    group_name: 'Grupo plantilla',
+    account_id: 'A',
+    variant_text: 'Ventilador en oferta',
+  }], ventana, ahora);
+  ok('compara el texto ya renderizado, no la plantilla literal', plantillaExacta.length === 1);
+  ok('una plantilla igual con otro nombre de artículo no bloquea', buscarBloqueosDuplicadoEn(db, [{
+    id: 'otro-texto-renderizado',
+    group_name: 'Grupo plantilla',
+    account_id: 'A',
+    variant_text: '{NOMBRE} en oferta',
+    product_name: 'Licuadora',
+  }], ventana, ahora).length === 0);
 }
-
-console.log('\n4b. marcarDuplicadosEn: un "revisar" cuenta como posiblemente publicado');
-{
-  // Los resultados 'revisar' NO quedan 'published' (el poster hizo el clic pero no
-  // pudo confirmar el envío: típico de internet lento), pero el post PUEDE haber
-  // salido. Se cuentan para el anti-duplicado por su marca en notes, para no
-  // mandarlo dos veces al grupo. Es preferible evitar un duplicado que publicar
-  // dos veces el mismo texto.
-  const ESQUEMA = `
-    CREATE TABLE publications (
-      id TEXT PRIMARY KEY, publish_text TEXT DEFAULT '', images TEXT DEFAULT '[]', account_id TEXT
-    );
-    CREATE TABLE publication_queue (
-      id TEXT PRIMARY KEY, publication_id TEXT, group_name TEXT NOT NULL,
-      group_url TEXT DEFAULT '', account_id TEXT, status TEXT DEFAULT 'pending', scheduled_at TEXT,
-      published_at TEXT, variant_index INTEGER DEFAULT 0, variant_text TEXT DEFAULT '',
-      notes TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now')), images TEXT DEFAULT '[]',
-      pending_approval INTEGER DEFAULT 0
-    );
-  `;
-  const { db } = await abrirMemoria(ESQUEMA);
-  const ahora = Date.UTC(2026, 9, 21, 15, 0, 0);
-  const iso = (ms) => new Date(ms).toISOString();
-
-  db.prepare("INSERT INTO publications (id, publish_text) VALUES ('p1', 'SE VENDE CASA')").run();
-  // Hace 1 h: quedó 'error' (no published) pero con la marca de revisar.
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, notes, updated_at)
-              VALUES ('rev1', 'p1', 'Grupo A', 'error', 'auto:revisar Se hizo clic en Publicar y no se pudo confirmar el envío', ?)`)
-    .run(iso(ahora - 1 * 3600000));
-  // Un error normal (fallo declarado) NO debe contar como posiblemente publicado.
-  db.prepare(`INSERT INTO publication_queue (id, publication_id, group_name, status, notes, updated_at)
-              VALUES ('err1', 'p1', 'Grupo B', 'error', 'auto:error No se encontró el compositor del grupo', ?)`)
-    .run(iso(ahora - 1 * 3600000));
-
-  for (const c of [{ id: 'nuevo1' }, { id: 'nuevo2' }]) {
-    db.prepare("INSERT INTO publication_queue (id, group_name, variant_text, status) VALUES (?, ?, ?, 'pending')")
-      .run(c.id, c.id === 'nuevo1' ? 'Grupo A' : 'Grupo B', 'SE VENDE CASA');
-  }
-  const r3 = marcarDuplicadosEn(db, [
-    { id: 'nuevo1', group_name: 'Grupo A', variant_text: 'SE VENDE CASA' },
-    { id: 'nuevo2', group_name: 'Grupo B', variant_text: 'SE VENDE CASA' },
-  ], CFG, ahora);
-  const estado = (id) => db.prepare('SELECT status FROM publication_queue WHERE id = ?').get(id)?.status;
-  ok('el revisar aparta el reintento del mismo grupo', estado('nuevo1') === 'cancelled', JSON.stringify(r3));
-  ok('un error declarado NO se cuenta como revisar', estado('nuevo2') === 'pending', JSON.stringify(r3));
-}
-
 // ── 5. el diagnóstico del clic ───────────────────────────────────────────────
 console.log('\n5. parsePosterDiag: la evidencia que antes se tiraba');
 {

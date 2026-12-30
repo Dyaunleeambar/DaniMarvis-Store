@@ -130,6 +130,14 @@ console.log('\n6. Publicar ahora no espera a que la corrida termine');
   // es peor que cerrarlo.
   ok('no espera al setTimeout para repintar', !/await\s+new\s+Promise[\s\S]{0,80}cargar/.test(c));
   ok('y aun así refresca el calendario después', /setTimeout\(cargar/.test(c));
+  ok('la vista del día presenta el bloqueo y su hora de desbloqueo',
+    /Bloqueo temporal por texto repetido/.test(src)
+      && /blocked_until/.test(src)
+      && /faltan \$\{minutos\} min/.test(src));
+  ok('anular requiere confirmar y envía la cuenta y destino específicos',
+    /Anular bloqueo y publicar/.test(c)
+      && /override_duplicate_destinations/.test(readFileSync(join(RAIZ, 'frontend', 'js', 'db', 'api.js'), 'utf8'))
+      && /allowDuplicateDestinations/.test(readFileSync(join(RAIZ, 'backend', 'routes', 'agenda.js'), 'utf8')));
 }
 
 console.log('\n7. editar sí limpia el contexto');

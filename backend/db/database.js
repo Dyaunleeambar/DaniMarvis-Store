@@ -238,6 +238,7 @@ function createSchema() {
       work_methods TEXT DEFAULT '',
       warranty_conditions TEXT DEFAULT '',
       client_texts TEXT DEFAULT '',
+      order_template TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -778,10 +779,21 @@ function migrateProviderDetails() {
     'work_methods',
     'warranty_conditions',
     'client_texts',
+    'order_template',
   ];
   for (const field of fields) {
     try { db.exec(`ALTER TABLE providers ADD COLUMN ${field} TEXT DEFAULT ''`); } catch (_) {}
   }
+  db.exec(`
+    UPDATE providers
+    SET warranty_conditions = CASE
+      WHEN trim(coalesce(warranty_conditions, '')) = '' THEN client_texts
+      WHEN trim(warranty_conditions) = trim(client_texts) THEN warranty_conditions
+      ELSE warranty_conditions || char(10) || char(10) || client_texts
+    END,
+    client_texts = ''
+    WHERE trim(coalesce(client_texts, '')) <> '';
+  `);
 }
 
 function migrateSalesExchangeRate() {

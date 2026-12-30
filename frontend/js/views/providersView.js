@@ -63,16 +63,71 @@ function warrantyRulesHtml(rules) {
     return '<div class="provider-rules-empty">No hay reglas de garantía.</div>';
   }
   return `
-    <div class="provider-rules-table">
-      <div class="provider-rules-table__head">
-        <span>Artículo</span>
-        <span>Garantía</span>
-      </div>
+    <div class="provider-rule-results">
       ${rules.map(rule => `
-        <div class="provider-rules-table__row">
-          <span>${escHtml(rule.keyword)}</span>
-          ${warrantyBadge(rule.warranty_text)}
-        </div>`).join('')}
+        <article class="provider-rule-result">
+          <div class="provider-rule-result__field">
+            <span class="provider-rule-result__label">Artículo</span>
+            <span class="provider-rule-result__value">${escHtml(rule.keyword)}</span>
+          </div>
+          <div class="provider-rule-result__field">
+            <span class="provider-rule-result__label">Garantía</span>
+            ${warrantyBadge(rule.warranty_text)}
+          </div>
+          <div class="provider-rule-result__actions">
+            <button type="button" class="btn btn--sm btn--secondary" data-warranty-edit-id="${escAttr(rule.id)}"
+              aria-label="Editar regla para ${escAttr(rule.keyword)}">Editar</button>
+            <button type="button" class="btn btn--sm btn--ghost provider-rule-result__delete"
+              data-warranty-rule-id="${escAttr(rule.id)}"
+              aria-label="Eliminar regla para ${escAttr(rule.keyword)}">Eliminar</button>
+          </div>
+        </article>`).join('')}
+    </div>`;
+}
+
+function warrantySearchForms(value) {
+  const normalized = String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!normalized) return [];
+
+  return normalized.split(' ').reduce((forms, word) => {
+    const wordForms = new Set([word]);
+    if (word.length > 3 && word.endsWith('s')) wordForms.add(word.slice(0, -1));
+    if (word.length > 4 && word.endsWith('es')) wordForms.add(word.slice(0, -2));
+    if (word.length > 4 && word.endsWith('ces')) wordForms.add(`${word.slice(0, -3)}z`);
+    return forms.flatMap(prefix => [...wordForms].map(form => `${prefix}${form} `));
+  }, ['']).map(form => form.trim());
+}
+
+function warrantyRuleMatches(rule, queryForms) {
+  const keywordForms = warrantySearchForms(rule.keyword);
+  return queryForms.some(query => keywordForms.some(keyword => keyword.includes(query)));
+}
+
+function providerWarrantySearchHtml(ruleCount) {
+  const countLabel = ruleCount === 1 ? 'regla registrada' : 'reglas registradas';
+  return `
+    <div class="provider-rule-search">
+      <p class="provider-rule-search__count" id="provider-warranty-count" aria-live="polite">
+        ${ruleCount} ${countLabel}. Escribe un artículo para buscarlo.
+      </p>
+      <label for="provider-warranty-search">Buscar artículo</label>
+      <div class="provider-rule-search__controls">
+        <input type="search" id="provider-warranty-search" class="form-control"
+          placeholder="Ej.: lavadora" autocomplete="off" aria-controls="provider-warranty-results" />
+        <button type="button" class="btn btn--secondary" id="provider-warranty-clear">Limpiar</button>
+      </div>
+      <div id="provider-warranty-results" class="provider-rule-search__results"
+        role="status" aria-live="polite" aria-relevant="additions text">
+        <p class="provider-rule-search__hint">Escribe parte del nombre para ver las reglas coincidentes.</p>
+      </div>
+      <button type="button" class="provider-rule-search__toggle" id="provider-warranty-toggle-all"
+        aria-expanded="false" aria-controls="provider-warranty-all">Ver todas las reglas</button>
+      <div id="provider-warranty-all" class="provider-rule-search__all" hidden></div>
     </div>`;
 }
 
@@ -81,17 +136,168 @@ function commissionRulesHtml(rules) {
     return '<div class="provider-rules-empty">No hay reglas de comisión.</div>';
   }
   return `
-    <div class="provider-rules-table provider-rules-table--commission">
-      <div class="provider-rules-table__head">
-        <span>Artículo</span>
-        <span>Comisión</span>
-      </div>
+    <div class="provider-rule-results">
       ${rules.map(rule => `
-        <div class="provider-rules-table__row">
-          <span>${escHtml(rule.keyword)}</span>
-          <span class="provider-rule-badge provider-rule-badge--commission">${escHtml(rule.commission_value)} ${escHtml(rule.commission_currency || 'USD')}</span>
-        </div>`).join('')}
+        <article class="provider-rule-result">
+          <div class="provider-rule-result__field">
+            <span class="provider-rule-result__label">Artículo</span>
+            <span class="provider-rule-result__value">${escHtml(rule.keyword)}</span>
+          </div>
+          <div class="provider-rule-result__field">
+            <span class="provider-rule-result__label">Comisión</span>
+            <span class="provider-rule-badge provider-rule-badge--commission">${escHtml(rule.commission_value)} ${escHtml(rule.commission_currency || 'USD')}</span>
+          </div>
+          <div class="provider-rule-result__actions">
+            <button type="button" class="btn btn--sm btn--secondary" data-commission-edit-id="${escAttr(rule.id)}"
+              aria-label="Editar regla de comisión para ${escAttr(rule.keyword)}">Editar</button>
+            <button type="button" class="btn btn--sm btn--ghost provider-rule-result__delete"
+              data-commission-rule-id="${escAttr(rule.id)}"
+              aria-label="Eliminar regla de comisión para ${escAttr(rule.keyword)}">Eliminar</button>
+          </div>
+        </article>`).join('')}
     </div>`;
+}
+
+function providerCommissionSearchHtml(ruleCount) {
+  const countLabel = ruleCount === 1 ? 'regla registrada' : 'reglas registradas';
+  return `
+    <div class="provider-rule-search">
+      <p class="provider-rule-search__count" id="provider-commission-count" aria-live="polite">
+        ${ruleCount} ${countLabel}. Busca por artículo o importe de comisión.
+      </p>
+      <label for="provider-commission-search">Buscar artículo o importe</label>
+      <div class="provider-rule-search__controls">
+        <input type="search" id="provider-commission-search" class="form-control"
+          placeholder="Ej.: lavadora, 10.5 o USD" autocomplete="off" aria-controls="provider-commission-results" />
+        <button type="button" class="btn btn--secondary" id="provider-commission-clear">Limpiar</button>
+      </div>
+      <div id="provider-commission-results" class="provider-rule-search__results"
+        role="status" aria-live="polite" aria-relevant="additions text">
+        <p class="provider-rule-search__hint">Escribe parte del artículo, el importe o la moneda.</p>
+      </div>
+      <button type="button" class="provider-rule-search__toggle" id="provider-commission-toggle-all"
+        aria-expanded="false" aria-controls="provider-commission-all">Ver todas las reglas</button>
+      <div id="provider-commission-all" class="provider-rule-search__all" hidden></div>
+    </div>`;
+}
+
+function commissionRuleMatches(rule, queryForms) {
+  const keywordForms = warrantySearchForms(rule.keyword);
+  const commissionForms = warrantySearchForms(`${rule.commission_value} ${rule.commission_currency || 'USD'}`);
+  const numericQueries = queryForms
+    .filter(query => /^\d+(?:[.,]\d+)?$/.test(query))
+    .map(query => Number(query.replace(',', '.')));
+  const exactAmountMatch = numericQueries.some(query => Number.isFinite(query) && query === Number(rule.commission_value));
+  return exactAmountMatch || queryForms.some(query =>
+    keywordForms.some(keyword => keyword.includes(query))
+    || commissionForms.some(commission => commission.replace(/,/g, '.').includes(query.replace(/,/g, '.')))
+  );
+}
+
+function openProviderRuleEditor(providerId, rule, type, onSaved) {
+  const isWarranty = type === 'warranty';
+  const title = isWarranty ? 'Editar regla de garantía' : 'Editar regla de comisión';
+  const formId = 'provider-rule-edit-form';
+  const articleInputId = 'provider-rule-edit-article';
+  const returnFocusTo = document.activeElement;
+  const detailsHtml = isWarranty
+    ? `<div class="form-group">
+         <label for="provider-rule-edit-warranty">Garantía</label>
+         <input type="text" id="provider-rule-edit-warranty" class="form-control"
+           value="${escAttr(rule.warranty_text)}" required />
+       </div>`
+    : `<div class="form-group">
+         <label for="provider-rule-edit-commission">Importe de comisión</label>
+         <input type="number" id="provider-rule-edit-commission" class="form-control"
+           min="0" step="any" value="${escAttr(rule.commission_value)}" required />
+       </div>
+       <div class="form-group">
+         <label for="provider-rule-edit-currency">Moneda</label>
+         <select id="provider-rule-edit-currency" class="form-control">
+           <option value="USD" ${(rule.commission_currency || 'USD') === 'USD' ? 'selected' : ''}>USD</option>
+           <option value="MN" ${rule.commission_currency === 'MN' ? 'selected' : ''}>MN</option>
+         </select>
+       </div>`;
+
+  openModal(`
+    <div class="modal-header">
+      <h2>${title}</h2>
+      <button type="button" class="modal-close" data-provider-rule-edit-close aria-label="Cerrar">×</button>
+    </div>
+    <form id="${formId}">
+      <div class="form-group">
+        <label for="${articleInputId}">Artículo</label>
+        <input type="text" id="${articleInputId}" class="form-control"
+          value="${escAttr(rule.keyword)}" required />
+      </div>
+      ${detailsHtml}
+      <div class="provider-rule-edit__actions">
+        <button type="button" class="btn btn--secondary" data-provider-rule-edit-close>Cancelar</button>
+        <button type="submit" class="btn btn--primary">Guardar cambios</button>
+      </div>
+    </form>
+  `, 'modal-content', { allowBackdropClose: false });
+
+  const form = document.getElementById(formId);
+  const closeButtons = document.querySelectorAll('[data-provider-rule-edit-close]');
+  const closeEditor = async () => {
+    await closeModal();
+    if (returnFocusTo?.isConnected) returnFocusTo.focus();
+  };
+  closeButtons.forEach(button => button.addEventListener('click', closeEditor));
+  form.querySelector(`#${articleInputId}`).focus();
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const keyword = form.querySelector(`#${articleInputId}`).value.trim();
+    if (!keyword) {
+      showToast('El artículo es obligatorio', 'warning');
+      form.querySelector(`#${articleInputId}`).focus();
+      return;
+    }
+
+    try {
+      let updated;
+      if (isWarranty) {
+        const warranty_text = form.querySelector('#provider-rule-edit-warranty').value.trim();
+        if (!warranty_text) {
+          showToast('La garantía es obligatoria', 'warning');
+          form.querySelector('#provider-rule-edit-warranty').focus();
+          return;
+        }
+        await api.applyWarrantyRules({
+          provider_id: providerId,
+          upserts: [{ id: rule.id, keyword, warranty_text }],
+          delete_ids: [],
+          confirmed: true,
+        });
+        updated = { keyword, warranty_text };
+      } else {
+        const rawValue = form.querySelector('#provider-rule-edit-commission').value.trim();
+        const commission_value = Number(rawValue);
+        const commission_currency = form.querySelector('#provider-rule-edit-currency').value;
+        if (!rawValue || !Number.isFinite(commission_value) || commission_value < 0) {
+          showToast('Escribe un importe de comisión válido', 'warning');
+          form.querySelector('#provider-rule-edit-commission').focus();
+          return;
+        }
+        await api.applyCommissionRules({
+          provider_id: providerId,
+          upserts: [{ id: rule.id, keyword, commission_value, commission_currency }],
+          delete_ids: [],
+          confirmed: true,
+        });
+        updated = { keyword, commission_value, commission_currency };
+      }
+
+      const focusTarget = onSaved(updated);
+      await closeModal();
+      if (focusTarget?.isConnected) focusTarget.focus();
+      else if (returnFocusTo?.isConnected) returnFocusTo.focus();
+      showToast(isWarranty ? 'Regla de garantía actualizada' : 'Regla de comisión actualizada', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
 }
 
 function providerFichaHtml(provider, warrantyRules, commissionRules, createMode) {
@@ -203,15 +409,9 @@ function providerFichaHtml(provider, warrantyRules, commissionRules, createMode)
               </div>
               ${isEditing ? '<button type="button" class="btn btn--primary provider-ficha__paste" id="provider-paste-warranty">Pegar lista de WhatsApp</button>' : ''}
             </div>
-            ${isEditing ? warrantyRulesHtml(warrantyRules) : '<div class="provider-rules-empty">Guarda el proveedor para gestionar garantías.</div>'}
-            <div class="form-group provider-ficha__conditions">
-              <label>Texto de condiciones de garantía</label>
-              <textarea name="warranty_conditions" class="form-control provider-ficha__textarea">${escHtml(provider?.warranty_conditions || '')}</textarea>
-            </div>
-            ${isEditing ? `
-              <button type="button" class="btn btn--secondary" id="provider-copy-warranty">
-                Copiar garantías para cliente
-              </button>` : ''}
+            ${isEditing
+              ? providerWarrantySearchHtml(warrantyRules.length)
+              : '<div class="provider-rules-empty">Guarda el proveedor para gestionar garantías.</div>'}
           </div>
         </div>
 
@@ -224,18 +424,33 @@ function providerFichaHtml(provider, warrantyRules, commissionRules, createMode)
               </div>
               ${isEditing ? '<button type="button" class="btn btn--primary provider-ficha__paste" id="provider-paste-commission">Pegar lista de WhatsApp</button>' : ''}
             </div>
-            ${isEditing ? commissionRulesHtml(commissionRules) : '<div class="provider-rules-empty">Guarda el proveedor para gestionar comisiones.</div>'}
+            ${isEditing
+              ? providerCommissionSearchHtml(commissionRules.length)
+              : '<div class="provider-rules-empty">Guarda el proveedor para gestionar comisiones.</div>'}
           </div>
         </div>
 
         <div class="provider-ficha__panel" data-provider-panel="client-texts" hidden>
           <div class="provider-ficha__section">
             <h3>Textos para clientes</h3>
-            <div class="form-group">
-              <label>Textos guardados</label>
-              <textarea id="provider-client-texts" name="client_texts" class="form-control provider-ficha__textarea provider-ficha__textarea--large">${escHtml(provider?.client_texts || '')}</textarea>
+            <div class="provider-client-texts-content">
+              <div class="form-group">
+                <label for="provider-warranty-conditions">Condiciones de garantía</label>
+                <textarea id="provider-warranty-conditions" name="warranty_conditions" class="form-control provider-ficha__textarea provider-client-texts__textarea">${escHtml(provider?.warranty_conditions || '')}</textarea>
+                <button type="button" class="btn btn--secondary provider-client-texts__copy" id="provider-copy-warranty">
+                  Copiar condiciones
+                </button>
+              </div>
+              <div class="provider-client-texts-resizer" role="separator" aria-label="Cambiar ancho entre condiciones de garantía y plantilla de pedido"
+                aria-orientation="vertical" tabindex="0"></div>
+              <div class="form-group">
+                <label for="provider-order-template">Plantilla de pedido</label>
+                <textarea id="provider-order-template" name="order_template" class="form-control provider-ficha__textarea provider-client-texts__textarea">${escHtml(provider?.order_template || '')}</textarea>
+                <button type="button" class="btn btn--secondary provider-client-texts__copy" id="provider-copy-order-template">
+                  Copiar plantilla
+                </button>
+              </div>
             </div>
-            <button type="button" class="btn btn--secondary" id="provider-client-copy">Copiar textos</button>
           </div>
         </div>
 
@@ -280,7 +495,7 @@ async function renderProviderWorkspace(container, providers, providerId, createM
       </div>
     </div>`;
 
-  bindProviderWorkspace(container, providers, provider, createMode);
+  bindProviderWorkspace(container, providers, provider, createMode, warrantyRules, commissionRules);
 }
 
 // ── Global handlers ───────────────────────────────────────────
@@ -296,15 +511,316 @@ async function openProviderFormDirect(provider = null) {
   await renderProviderWorkspace(currentContainer, currentProviders, provider.id, false);
 }
 
-function bindProviderWorkspace(container, providers, provider, createMode) {
+function bindProviderWarrantySearch(container, provider, rules) {
+  const searchInput = container.querySelector('#provider-warranty-search');
+  const clearButton = container.querySelector('#provider-warranty-clear');
+  const count = container.querySelector('#provider-warranty-count');
+  const results = container.querySelector('#provider-warranty-results');
+  const toggleAllButton = container.querySelector('#provider-warranty-toggle-all');
+  const allRules = container.querySelector('#provider-warranty-all');
+  if (!searchInput || !clearButton || !count || !results || !toggleAllButton || !allRules || !provider) return;
+
+  let showAllRules = false;
+  const updateResults = () => {
+    const query = searchInput.value.trim();
+    const queryForms = warrantySearchForms(query);
+    const matchingRules = queryForms.length
+      ? rules.filter(rule => warrantyRuleMatches(rule, queryForms))
+      : [];
+    const countLabel = rules.length === 1 ? 'regla registrada' : 'reglas registradas';
+    count.textContent = `${rules.length} ${countLabel}. Escribe un artículo para buscarlo.`;
+    clearButton.disabled = !searchInput.value;
+
+    if (!query) {
+      results.innerHTML = '<p class="provider-rule-search__hint">Escribe parte del nombre para ver las reglas coincidentes.</p>';
+    } else if (matchingRules.length) {
+      results.innerHTML = warrantyRulesHtml(matchingRules);
+    } else {
+      results.innerHTML = `
+        <div class="provider-rule-no-match">
+          <p>No hay una regla para este artículo</p>
+          <div class="provider-rule-no-match__fields">
+            <div class="form-group">
+              <label for="provider-warranty-new-keyword">Artículo</label>
+              <input type="text" id="provider-warranty-new-keyword" class="form-control"
+                value="${escAttr(query)}" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label for="provider-warranty-new-text">Garantía</label>
+              <input type="text" id="provider-warranty-new-text" class="form-control"
+                placeholder="Ej.: 6 meses" autocomplete="off" />
+            </div>
+          </div>
+          <button type="button" class="btn btn--primary" id="provider-warranty-add">Agregar regla</button>
+        </div>`;
+    }
+
+    toggleAllButton.textContent = showAllRules ? 'Ocultar todas las reglas' : 'Ver todas las reglas';
+    toggleAllButton.setAttribute('aria-expanded', String(showAllRules));
+    allRules.hidden = !showAllRules;
+    allRules.innerHTML = showAllRules ? warrantyRulesHtml(rules) : '';
+  };
+
+  searchInput.addEventListener('input', updateResults);
+  searchInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  clearButton.addEventListener('click', () => {
+    searchInput.value = '';
+    updateResults();
+    searchInput.focus();
+  });
+  toggleAllButton.addEventListener('click', () => {
+    showAllRules = !showAllRules;
+    updateResults();
+  });
+
+  results.addEventListener('click', async event => {
+    if (!event.target.closest('#provider-warranty-add')) return;
+    const keyword = container.querySelector('#provider-warranty-new-keyword')?.value.trim();
+    const warranty_text = container.querySelector('#provider-warranty-new-text')?.value.trim();
+    if (!keyword || !warranty_text) {
+      showToast('Completa el artículo y la garantía', 'warning');
+      container.querySelector(keyword ? '#provider-warranty-new-text' : '#provider-warranty-new-keyword')?.focus();
+      return;
+    }
+    const confirmed = await confirmDialog('¿Agregar esta regla de garantía?', {
+      title: 'Confirmar regla',
+      confirmText: 'Agregar',
+    });
+    if (!confirmed) return;
+    try {
+      const created = await api.createWarrantyRule({ provider_id: provider.id, keyword, warranty_text });
+      rules.push(created);
+      rules.sort((left, right) => String(left.keyword || '').localeCompare(String(right.keyword || ''), 'es', { sensitivity: 'base' }));
+      updateResults();
+      searchInput.focus();
+      showToast('Regla agregada', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+  results.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.matches('#provider-warranty-new-keyword, #provider-warranty-new-text')) {
+      event.preventDefault();
+      results.querySelector('#provider-warranty-add')?.click();
+    }
+  });
+
+  container.addEventListener('click', async event => {
+    const editButton = event.target.closest('[data-warranty-edit-id]');
+    if (editButton) {
+      const rule = rules.find(item => String(item.id) === editButton.dataset.warrantyEditId);
+      if (!rule) return;
+      openProviderRuleEditor(provider.id, rule, 'warranty', updated => {
+        Object.assign(rule, updated);
+        rules.sort((left, right) => String(left.keyword || '').localeCompare(String(right.keyword || ''), 'es', { sensitivity: 'base' }));
+        searchInput.value = updated.keyword;
+        updateResults();
+        return searchInput;
+      });
+      return;
+    }
+
+    const deleteButton = event.target.closest('[data-warranty-rule-id]');
+    if (!deleteButton) return;
+    const ruleId = deleteButton.dataset.warrantyRuleId;
+    const rule = rules.find(item => String(item.id) === ruleId);
+    if (!rule) return;
+    const confirmed = await confirmDialog(`¿Eliminar la regla de garantía para "${rule.keyword}"?`, {
+      title: 'Confirmar eliminación',
+      confirmText: 'Eliminar',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteWarrantyRule(ruleId);
+      const index = rules.findIndex(item => String(item.id) === ruleId);
+      if (index !== -1) rules.splice(index, 1);
+      updateResults();
+      searchInput.focus();
+      showToast('Regla eliminada', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  updateResults();
+}
+
+function bindProviderCommissionSearch(container, provider, rules) {
+  const searchInput = container.querySelector('#provider-commission-search');
+  const clearButton = container.querySelector('#provider-commission-clear');
+  const count = container.querySelector('#provider-commission-count');
+  const results = container.querySelector('#provider-commission-results');
+  const toggleAllButton = container.querySelector('#provider-commission-toggle-all');
+  const allRules = container.querySelector('#provider-commission-all');
+  if (!searchInput || !clearButton || !count || !results || !toggleAllButton || !allRules || !provider) return;
+
+  let showAllRules = false;
+  const updateResults = () => {
+    const query = searchInput.value.trim();
+    const queryForms = warrantySearchForms(query);
+    const matchingRules = queryForms.length
+      ? rules.filter(rule => commissionRuleMatches(rule, queryForms))
+      : [];
+    const countLabel = rules.length === 1 ? 'regla registrada' : 'reglas registradas';
+    count.textContent = `${rules.length} ${countLabel}. Busca por artículo o importe de comisión.`;
+    clearButton.disabled = !searchInput.value;
+
+    if (!query) {
+      results.innerHTML = '<p class="provider-rule-search__hint">Escribe parte del artículo, el importe o la moneda.</p>';
+    } else if (matchingRules.length) {
+      results.innerHTML = commissionRulesHtml(matchingRules);
+    } else {
+      const amountQuery = query.replace(/\s*(USD|MN)\s*/gi, '').trim().replace(',', '.');
+      const isAmountQuery = /^\d+(?:\.\d+)?$/.test(amountQuery);
+      const initialCurrency = /\bMN\b/i.test(query) ? 'MN' : 'USD';
+      results.innerHTML = `
+        <div class="provider-rule-no-match">
+          <p>No hay una regla para este artículo o importe</p>
+          <div class="provider-rule-no-match__fields">
+            <div class="form-group">
+              <label for="provider-commission-new-keyword">Artículo</label>
+              <input type="text" id="provider-commission-new-keyword" class="form-control"
+                value="${isAmountQuery ? '' : escAttr(query)}" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label for="provider-commission-new-value">Importe de comisión</label>
+              <input type="number" id="provider-commission-new-value" class="form-control"
+                min="0" step="any" value="${isAmountQuery ? escAttr(amountQuery) : ''}" />
+            </div>
+            <div class="form-group">
+              <label for="provider-commission-new-currency">Moneda</label>
+              <select id="provider-commission-new-currency" class="form-control">
+                <option value="USD" ${initialCurrency === 'USD' ? 'selected' : ''}>USD</option>
+                <option value="MN" ${initialCurrency === 'MN' ? 'selected' : ''}>MN</option>
+              </select>
+            </div>
+          </div>
+          <button type="button" class="btn btn--primary" id="provider-commission-add">Agregar regla</button>
+        </div>`;
+    }
+
+    toggleAllButton.textContent = showAllRules ? 'Ocultar todas las reglas' : 'Ver todas las reglas';
+    toggleAllButton.setAttribute('aria-expanded', String(showAllRules));
+    allRules.hidden = !showAllRules;
+    allRules.innerHTML = showAllRules ? commissionRulesHtml(rules) : '';
+  };
+
+  searchInput.addEventListener('input', updateResults);
+  searchInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  clearButton.addEventListener('click', () => {
+    searchInput.value = '';
+    updateResults();
+    searchInput.focus();
+  });
+  toggleAllButton.addEventListener('click', () => {
+    showAllRules = !showAllRules;
+    updateResults();
+  });
+
+  results.addEventListener('click', async event => {
+    if (!event.target.closest('#provider-commission-add')) return;
+    const keyword = container.querySelector('#provider-commission-new-keyword')?.value.trim();
+    const rawValue = container.querySelector('#provider-commission-new-value')?.value.trim();
+    const commission_value = Number(rawValue);
+    const commission_currency = container.querySelector('#provider-commission-new-currency')?.value || 'USD';
+    if (!keyword || !rawValue || !Number.isFinite(commission_value) || commission_value < 0) {
+      showToast('Completa el artículo y un importe de comisión válido', 'warning');
+      container.querySelector(!keyword
+        ? '#provider-commission-new-keyword'
+        : (!rawValue || !Number.isFinite(commission_value) || commission_value < 0
+          ? '#provider-commission-new-value'
+          : '#provider-commission-new-currency'))?.focus();
+      return;
+    }
+    const confirmed = await confirmDialog('¿Agregar esta regla de comisión?', {
+      title: 'Confirmar regla',
+      confirmText: 'Agregar',
+    });
+    if (!confirmed) return;
+    try {
+      const created = await api.createCommissionRule({
+        provider_id: provider.id,
+        keyword,
+        commission_value,
+        commission_currency,
+      });
+      rules.push(created);
+      rules.sort((left, right) => String(left.keyword || '').localeCompare(String(right.keyword || ''), 'es', { sensitivity: 'base' }));
+      updateResults();
+      searchInput.focus();
+      showToast('Regla agregada', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+  results.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.matches(
+      '#provider-commission-new-keyword, #provider-commission-new-value, #provider-commission-new-currency',
+    )) {
+      event.preventDefault();
+      results.querySelector('#provider-commission-add')?.click();
+    }
+  });
+
+  container.addEventListener('click', async event => {
+    const editButton = event.target.closest('[data-commission-edit-id]');
+    if (editButton) {
+      const rule = rules.find(item => String(item.id) === editButton.dataset.commissionEditId);
+      if (!rule) return;
+      openProviderRuleEditor(provider.id, rule, 'commission', updated => {
+        Object.assign(rule, updated);
+        rules.sort((left, right) => String(left.keyword || '').localeCompare(String(right.keyword || ''), 'es', { sensitivity: 'base' }));
+        searchInput.value = updated.keyword;
+        updateResults();
+        return searchInput;
+      });
+      return;
+    }
+
+    const deleteButton = event.target.closest('[data-commission-rule-id]');
+    if (!deleteButton) return;
+    const ruleId = deleteButton.dataset.commissionRuleId;
+    const rule = rules.find(item => String(item.id) === ruleId);
+    if (!rule) return;
+    const confirmed = await confirmDialog(`¿Eliminar la regla de comisión para "${rule.keyword}"?`, {
+      title: 'Confirmar eliminación',
+      confirmText: 'Eliminar',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteCommissionRule(ruleId);
+      const index = rules.findIndex(item => String(item.id) === ruleId);
+      if (index !== -1) rules.splice(index, 1);
+      updateResults();
+      searchInput.focus();
+      showToast('Regla eliminada', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  updateResults();
+}
+
+function bindProviderWorkspace(container, providers, provider, createMode, warrantyRules, commissionRules) {
   const providerSearch = container.querySelector('#provider-search');
   const providerList = container.querySelector('#provider-list');
   const providerForm = container.querySelector('#provider-form');
   let syncOperationSummaryHeight = null;
   let syncOperationContentHeight = null;
+  let syncClientTextsHeight = null;
+  bindProviderWarrantySearch(container, provider, warrantyRules);
+  bindProviderCommissionSearch(container, provider, commissionRules);
   bindProviderDataResizer(container);
   syncOperationSummaryHeight = bindProviderOperationSummaryResizer(container);
   syncOperationContentHeight = bindProviderOperationResizer(container);
+  syncClientTextsHeight = bindProviderClientTextsResizer(container);
 
   providerSearch?.addEventListener('input', () => {
     const query = providerSearch.value.trim().toLowerCase();
@@ -335,6 +851,7 @@ function bindProviderWorkspace(container, providers, provider, createMode) {
         syncOperationSummaryHeight?.();
         syncOperationContentHeight?.();
       }
+      if (tabName === 'client-texts') syncClientTextsHeight?.();
     });
   });
 
@@ -383,15 +900,15 @@ function bindProviderWorkspace(container, providers, provider, createMode) {
     }
   });
 
-  container.querySelector('#provider-client-copy')?.addEventListener('click', async () => {
-    const text = container.querySelector('#provider-client-texts')?.value || '';
+  container.querySelector('#provider-copy-order-template')?.addEventListener('click', async () => {
+    const text = providerForm?.querySelector('[name="order_template"]')?.value || '';
     if (!text.trim()) {
-      showToast('No hay textos para copiar', 'warning');
+      showToast('No hay una plantilla de pedido para copiar', 'warning');
       return;
     }
     try {
       await navigator.clipboard.writeText(text);
-      showToast('Textos copiados', 'success');
+      showToast('Plantilla de pedido copiada', 'success');
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -451,16 +968,35 @@ function bindProviderDataResizer(container) {
 }
 
 function bindProviderOperationResizer(container) {
-  const content = container.querySelector('.provider-operation-content');
-  const resizer = container.querySelector('.provider-operation-resizer');
+  return bindProviderResizableTextPair(container, {
+    contentSelector: '.provider-operation-content',
+    resizerSelector: '.provider-operation-resizer',
+    textareaSelector: '.provider-operation__textarea',
+    storageKey: 'danimarvis_provider_operation_split',
+    widthProperty: '--provider-operation-payment-width',
+  });
+}
+
+function bindProviderClientTextsResizer(container) {
+  return bindProviderResizableTextPair(container, {
+    contentSelector: '.provider-client-texts-content',
+    resizerSelector: '.provider-client-texts-resizer',
+    textareaSelector: '.provider-client-texts__textarea',
+    storageKey: 'danimarvis_provider_client_texts_split',
+    widthProperty: '--provider-client-texts-conditions-width',
+  });
+}
+
+function bindProviderResizableTextPair(container, options) {
+  const content = container.querySelector(options.contentSelector);
+  const resizer = container.querySelector(options.resizerSelector);
   if (!content || !resizer) return;
 
-  const storageKey = 'danimarvis_provider_operation_split';
-  const saved = Number(localStorage.getItem(storageKey));
+  const saved = Number(localStorage.getItem(options.storageKey));
   const initial = Number.isFinite(saved) && saved >= 55 && saved <= 85 ? saved : 75;
-  content.style.setProperty('--provider-operation-payment-width', `${initial}%`);
+  content.style.setProperty(options.widthProperty, `${initial}%`);
 
-  const textareas = [...content.querySelectorAll('.provider-operation__textarea')];
+  const textareas = [...content.querySelectorAll(options.textareaSelector)];
   let syncFrame = null;
   const syncTextareaHeight = () => {
     if (syncFrame) cancelAnimationFrame(syncFrame);
@@ -489,7 +1025,7 @@ function bindProviderOperationResizer(container) {
     const rect = content.getBoundingClientRect();
     const position = ((clientX - rect.left) / rect.width) * 100;
     const clamped = Math.min(85, Math.max(55, position));
-    content.style.setProperty('--provider-operation-payment-width', `${clamped}%`);
+    content.style.setProperty(options.widthProperty, `${clamped}%`);
     syncTextareaHeight();
   };
 
@@ -510,8 +1046,8 @@ function bindProviderOperationResizer(container) {
     if (!resizer.hasPointerCapture(event.pointerId)) return;
     resizer.releasePointerCapture(event.pointerId);
     content.classList.remove('is-resizing');
-    const width = content.style.getPropertyValue('--provider-operation-payment-width');
-    localStorage.setItem(storageKey, String(parseFloat(width)));
+    const width = content.style.getPropertyValue(options.widthProperty);
+    localStorage.setItem(options.storageKey, String(parseFloat(width)));
   };
   resizer.addEventListener('pointerup', finishResize);
   resizer.addEventListener('pointercancel', finishResize);
@@ -519,12 +1055,12 @@ function bindProviderOperationResizer(container) {
   resizer.addEventListener('keydown', (event) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
-    const current = parseFloat(content.style.getPropertyValue('--provider-operation-payment-width')) || initial;
+    const current = parseFloat(content.style.getPropertyValue(options.widthProperty)) || initial;
     const delta = event.key === 'ArrowLeft' ? -2 : 2;
     const next = Math.min(85, Math.max(55, current + delta));
-    content.style.setProperty('--provider-operation-payment-width', `${next}%`);
+    content.style.setProperty(options.widthProperty, `${next}%`);
     syncTextareaHeight();
-    localStorage.setItem(storageKey, String(next));
+    localStorage.setItem(options.storageKey, String(next));
   });
 
   return syncTextareaHeight;

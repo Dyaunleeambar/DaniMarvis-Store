@@ -164,7 +164,7 @@ app.get('/api/counts', (req, res) => {
   res.json({
     products: db.prepare('SELECT COUNT(*) as c FROM products WHERE catalog_visible = 1').get().c,
     providers: db.prepare('SELECT COUNT(*) as c FROM providers').get().c,
-    sales: db.prepare('SELECT COUNT(*) as c FROM sales').get().c,
+    sales: db.prepare("SELECT COALESCE(SUM(quantity), 0) as c FROM sales WHERE delivery_status = 'delivered'").get().c,
   });
 });
 
@@ -396,8 +396,8 @@ app.get('/api/dashboard', (req, res) => {
       (SELECT COUNT(*) FROM products WHERE catalog_visible = 1) as total_products,
       (SELECT COUNT(*) FROM products) as total_products_all,
       (SELECT COUNT(*) FROM providers) as total_providers,
-      (SELECT COUNT(*) FROM sales) as total_sales,
-      (SELECT COALESCE(SUM(total_amount), 0) FROM sales) as total_revenue,
+      (SELECT COALESCE(SUM(quantity), 0) FROM sales WHERE delivery_status = 'delivered') as total_sales,
+      (SELECT COALESCE(SUM(total_amount), 0) FROM sales WHERE delivery_status = 'delivered') as total_revenue,
       (SELECT COALESCE(SUM(commission_amount), 0) FROM sales WHERE COALESCE(commission_paid, 0) = 0 AND COALESCE(delivery_status, '') != 'cancelled') as pending_commissions,
       (SELECT COALESCE(SUM(commission_amount), 0) FROM sales WHERE COALESCE(delivery_status, '') != 'cancelled') as total_commissions
   `).get();
@@ -406,16 +406,14 @@ app.get('/api/dashboard', (req, res) => {
   stats.pending_commissions_usd = pendientes.usd;
   stats.pending_commissions_mn = pendientes.mn;
 
-  // Ingresos = comisiones cobradas (sin ventas canceladas), por moneda. `total_revenue`
-  // (suma del valor de lo vendido) se mantiene en la respuesta por compatibilidad,
-  // pero el panel ya no lo muestra como ingreso.
+  // Ingresos = comisiones cobradas (sin ventas canceladas), por moneda.
   const ingresos = ingresosPorComisiones(db);
   stats.income_commissions_usd = ingresos.usd;
   stats.income_commissions_mn = ingresos.mn;
 
   const monthlySales = db.prepare(`
     SELECT strftime('%Y-%m', sale_date) as month,
-           COUNT(*) as count,
+           COALESCE(SUM(quantity), 0) as count,
            COALESCE(SUM(CASE
              WHEN COALESCE(delivery_status, '') != 'cancelled'
                AND (commission_currency = 'USD' OR commission_currency IS NULL)
@@ -427,15 +425,17 @@ app.get('/api/dashboard', (req, res) => {
              THEN commission_amount ELSE 0
            END), 0) as commissions_mn
     FROM sales
+    WHERE delivery_status = 'delivered'
     GROUP BY month
     ORDER BY month DESC
     LIMIT 12
   `).all();
 
   const topProducts = db.prepare(`
-    SELECT p.name, COUNT(s.id) as sold, SUM(s.total_amount) as revenue
+    SELECT p.name, COALESCE(SUM(s.quantity), 0) as sold, COALESCE(SUM(s.total_amount), 0) as revenue
     FROM sales s
     JOIN products p ON p.id = s.product_id
+    WHERE s.delivery_status = 'delivered'
     GROUP BY s.product_id
     ORDER BY sold DESC
     LIMIT 5

@@ -19,6 +19,21 @@ export function formatCommission(amount, currency) {
   return formatUSD(amount);
 }
 
+export function sumarUnidadesRegistradas(sales) {
+  return (sales || []).reduce((total, sale) => {
+    const quantity = Number(sale.quantity);
+    return total + (Number.isFinite(quantity) && quantity > 0 ? Math.floor(quantity) : 0);
+  }, 0);
+}
+
+export function sumarUnidadesNoCanceladas(sales) {
+  return sumarUnidadesRegistradas((sales || []).filter(sale => sale.delivery_status !== 'cancelled'));
+}
+
+export function sumarUnidadesEntregadas(sales) {
+  return sumarUnidadesNoCanceladas((sales || []).filter(sale => sale.delivery_status === 'delivered'));
+}
+
 /**
  * Suma las comisiones de una lista de ventas, separadas por moneda (USD y MN no se
  * pueden sumar entre sí sin convertir). Las ventas canceladas nunca suman comisión.

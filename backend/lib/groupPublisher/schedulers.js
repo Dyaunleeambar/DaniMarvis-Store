@@ -6,7 +6,7 @@ import { getCuentasConfig, getPublicationAccountId } from '../accountConfig.js';
 import { debugChromeReachable } from '../chromeLauncher.js';
 import { toIsoUtc } from './util.js';
 import { getAgendaConfig, getAutopublishConfig, getMasterConfig } from './config.js';
-import { cuantosPorTick, decisionActual, describirGap, leerBreaker, marcarDuplicados } from './limites.js';
+import { buscarBloqueosDuplicado, cuantosPorTick, decisionActual, describirGap, leerBreaker } from './limites.js';
 import { getCurrentRun, getLastResult, getNextPublishAccountId, isRunning, pickForRun, resolveGroupUrl, startGroupPublish, retryLotesFallidosDelDia } from './cola.js';
 
 // ----------------------------------------------------------- worker auto ---
@@ -14,16 +14,6 @@ import { getCurrentRun, getLastResult, getNextPublishAccountId, isRunning, pickF
 // no había nada que disparara la corrida sola: startGroupPublish() solo se
 // llamaba desde las rutas, o sea que publicar era 100% manual.
 const SCHEDULER_INTERVAL_MS = 5 * 60 * 1000;
-
-function etiquetaVentanaDuplicados(horas) {
-  const minutos = Math.max(0, Math.round(Number(horas) * 60));
-  const partes = [];
-  const horasCompletas = Math.floor(minutos / 60);
-  const minutosRestantes = minutos % 60;
-  if (horasCompletas) partes.push(`${horasCompletas} h`);
-  if (minutosRestantes) partes.push(`${minutosRestantes} min`);
-  return partes.join(' ') || '0 min';
-}
 
 /** Intervalo efectivo del tick, leído de la config (cae al default si no se puede leer). */
 function schedulerIntervalMs() {
@@ -245,10 +235,9 @@ export function rescheduleGroupPublish({ wasActive = true } = {}) {
 // usuario ya eligió la hora evento por evento en el calendario, así que lo
 // único que hay que hacer es respectarla.
 //
-// Deliberadamente NO lleva cap, ni franja, ni gap, ni cooldown: bloquear una
-// publicación porque se pasó del cap diario o porque ya van seis en la franja
-// sería traicionar la hora que el usuario escribió. Si él quiere separar los
-// posts, los separa él al agendarlos.
+// Deliberadamente NO lleva cap, franja ni gap: bloquear una publicación por
+// esos límites sería traicionar la hora elegida. La excepción independiente es
+// `dedupe_hours`, que bloquea texto repetido por grupo y cuenta.
 const AGENDA_TICK_FALLBACK_MS = 60 * 1000;
 
 let agendaTimer = null;
@@ -487,24 +476,36 @@ export function runAgendaTick() {
     return skip('no hay publicaciones vencidas', 'nada_vencido', `quarantinados=${descartados}`);
   }
 
-  // La guardia de duplicados va PRIMERO y antes de cualquier decisión de ritmo,
-  // y por eso escribe: aparta lo que ya salió y recién después se ve si toca
-  // publicar. Si fuera al revés, un tick frenado por el gap dejaría pasar
-  // duplicados para el siguiente, y en 15 minutos se acumulaban 4.
+  // La guardia va antes de los límites de ritmo. Los destinos bloqueados
+  // permanecen pendientes y se vuelven a evaluar cuando vence la ventana.
   const candidatosConCuenta = publicables.map(c => ({
     ...c,
     dedupe_account_id: perPublication
       ? getPublicationAccountId(c.account_id, accountSettings)
       : getNextPublishAccountId(c.account_id, accountSettings),
   }));
-  const dup = marcarDuplicados(candidatosConCuenta, cfg);
-  if (dup.omitidos) {
-    console.log(`[agenda] ${dup.omitidos} destino(s) repetidos apartados (mismo texto en el mismo grupo hace menos de ${etiquetaVentanaDuplicados(cfg.dedupe_hours)})`);
+  let bloqueos;
+  try {
+    bloqueos = buscarBloqueosDuplicado(candidatosConCuenta, cfg);
+  } catch (err) {
+    return skip(`no se pudo verificar la regla anti-repetición: ${err.message.slice(0, 120)}`, 'dedupe_error');
   }
-  const trasDup = dup.ids.length ? publicables.filter(c => !dup.ids.includes(c.id)) : publicables;
+  const bloqueados = new Set(bloqueos.map(x => x.id));
+  if (bloqueos.length) {
+    console.log(`[agenda] ${bloqueos.length} destino(s) siguen pendientes por repetición dentro de la ventana configurada`);
+  }
+  const trasDup = bloqueados.size ? publicables.filter(c => !bloqueados.has(c.id)) : publicables;
   if (trasDup.length === 0) {
-    lastAgendaResult = { skipped: true, reason: 'todos los vencidos eran repetidos', motivo: 'duplicados', at: lastAgendaTickAt, quarantined: descartados, duplicados: dup.omitidos };
-    logSaltoAgenda('duplicados', 'todos los vencidos eran repetidos', `apartados=${dup.omitidos}`);
+    lastAgendaResult = {
+      skipped: true,
+      reason: 'todos los vencidos están dentro de la ventana anti-repetición',
+      motivo: 'duplicados',
+      at: lastAgendaTickAt,
+      quarantined: descartados,
+      duplicados: bloqueos.length,
+      duplicate_blocks: bloqueos,
+    };
+    logSaltoAgenda('duplicados', 'todos los vencidos están dentro de la ventana anti-repetición', `pendientes=${bloqueos.length}`);
     return lastAgendaResult;
   }
 
@@ -533,12 +534,17 @@ export function runAgendaTick() {
       continue;
     }
     const elegidas = candidatosCuenta.slice(0, cuantos);
-    const res = startGroupPublish({
-      ids: elegidas.map(c => c.id),
-      auto: false,
-      origen: 'agenda',
-      ...(cuenta ? { accountOverride: cuenta } : {}),
-    });
+    let res;
+    try {
+      res = startGroupPublish({
+        ids: elegidas.map(c => c.id),
+        auto: false,
+        origen: 'agenda',
+        ...(cuenta ? { accountOverride: cuenta } : {}),
+      });
+    } catch (err) {
+      res = { accepted: false, reason: `no se pudo iniciar la corrida: ${err.message.slice(0, 120)}` };
+    }
     ejecuciones.push({ cuenta, elegidas, decision, res });
   }
 
@@ -566,7 +572,8 @@ export function runAgendaTick() {
     queued: elegidasTotal,
     at: lastAgendaTickAt,
     quarantined: descartados,
-    duplicados: dup.omitidos,
+    duplicados: bloqueos.length,
+    duplicate_blocks: bloqueos,
     pendientes: trasDup.length - elegidasTotal,
     proximo_min_gap: cfg.min_gap_min,
     gap: describirGap(cfg),

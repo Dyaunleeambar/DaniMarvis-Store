@@ -828,6 +828,14 @@ function verDia(fecha, { silencioso = false } = {}) {
         ${evs.map(e => {
           const fechaActual = e.fecha ? formatDateInput(e.fecha) : '';
           const conflictos = conflictosTexto.get(e.id) || [];
+          const avisosRepeticion = (e.destinos || [])
+            .filter(d => d.status === 'pending')
+            .flatMap(d => (d.dedupe_warnings || []).map(w => ({ ...w, destination: d })));
+          const destinosRepetidos = [...new Map(avisosRepeticion.map(w => {
+            const cuenta = String(w.account_id || '');
+            const id = w.destination.id;
+            return [`${cuenta}:${id}`, { account_id: cuenta, id }];
+          })).values()];
           const thumb = e.images?.length
             ? `<img src="${escAttr(e.images[0])}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:0 0 56px;align-self:center" />`
             : '';
@@ -859,6 +867,20 @@ function verDia(fecha, { silencioso = false } = {}) {
                   onclick="window._agendaReprogramar('${e.id}', '${escAttr(fechaActual)}')">Reprogramar publicación</button>
               </div>`
             : '';
+          const avisoRepeticion = avisosRepeticion.length
+            ? `<div class="agenda-aviso agenda-aviso--warn" style="margin-top:6px">
+                <b>Bloqueo temporal por texto repetido</b>
+                ${avisosRepeticion.map(w => {
+                  const minutos = Math.max(1, Math.ceil(w.remaining_ms / 60000));
+                  return `<div>${escHtml(w.destination.group_name)} · Cuenta ${escHtml(w.account_id || '—')} · ya salió ${w.uncertain ? 'posiblemente ' : ''}en Cuenta ${escHtml(w.previous_account_id || 'sin identificar')}
+                    ${escHtml(formatDateTime(w.previous_at))}; se habilita ${escHtml(formatDateTime(w.blocked_until))} (faltan ${minutos} min).</div>`;
+                }).join('')}
+                <button type="button" class="btn btn--sm btn--secondary" style="margin-top:6px"
+                  onclick="window._agendaPublicarAhora('${e.id}', '${escAttr(destinosRepetidos.map(x => `${x.account_id}:${x.id}`).join(','))}')">
+                  Publicar ahora anulando este bloqueo
+                </button>
+              </div>`
+            : '';
           return `<div class="agenda-destino" style="align-items:stretch">
             <span class="agenda-dia-dot agenda-dia-dot--${e.estado}" title="${escAttr(etiquetaEstado(e.estado))}"></span>
             ${thumb}
@@ -870,6 +892,7 @@ function verDia(fecha, { silencioso = false } = {}) {
                 <span style="font-size:.72rem;color:var(--rose);text-decoration:underline">Ver detalle →</span>
               </button>
               ${avisoConflicto}
+              ${avisoRepeticion}
             </div>
             ${acciones}
           </div>`;
@@ -1917,16 +1940,35 @@ window._agendaDistribuir = function () {
   });
 };
 
-window._agendaPublicarAhora = async function (id) {
+window._agendaPublicarAhora = async function (id, overrideIdsRaw = '') {
   const ctx = modalAgendaCtx;
+  const overrideDestinations = String(overrideIdsRaw || '').split(',').filter(Boolean).map(item => {
+    const separator = item.indexOf(':');
+    return separator > 0
+      ? { account_id: item.slice(0, separator), id: item.slice(separator + 1) }
+      : null;
+  }).filter(Boolean);
   const ok = await confirmDialog(
-    'Se publica de inmediato en los grupos pendientes de esta publicación, sin esperar la hora agendada. La corrida puede tardar unos minutos.',
-    { title: 'Publicar ahora', confirmText: 'Publicar ahora', danger: false }
+    overrideDestinations.length
+      ? `Se enviarán ahora los destinos advertidos de la cuenta indicada aunque todavía estén dentro del plazo configurado. Esta anulación es solo para esta acción; los demás destinos siguen sujetos a la regla.`
+      : 'Se publican ahora los destinos que no estén bloqueados por la regla anti-repetición. Los destinos bloqueados permanecen pendientes hasta que venza el plazo. La corrida puede tardar unos minutos.',
+    {
+      title: overrideDestinations.length ? 'Anular bloqueo y publicar' : 'Publicar ahora',
+      confirmText: overrideDestinations.length ? 'Anular y publicar' : 'Publicar ahora',
+      danger: overrideDestinations.length > 0,
+    }
   );
   if (!ok) return;
   try {
-    await api.runAgendaEvent(id);
-    showToast('Corrida iniciada. Seguí el progreso en Configuración.', 'success');
+    const resultado = await api.runAgendaEvent(id, overrideDestinations);
+    const pendientesBloqueados = (resultado.duplicate_blocks || [])
+      .filter(b => !overrideDestinations.some(x => x.id === b.id && x.account_id === b.account_id)).length;
+    showToast(
+      pendientesBloqueados
+        ? `Corrida iniciada; ${pendientesBloqueados} destino(s) siguen pendientes hasta que venza el plazo.`
+        : 'Corrida iniciada. Seguí el progreso en Configuración.',
+      pendientesBloqueados ? 'warning' : 'success'
+    );
     // La corrida es asíncrona y dura minutos: no tiene sentido esperarla para
     // repintar. Se vuelve al modal de inmediato con el estado ya actualizado (la
     // publicación queda en curso) y el calendario de atrás se refresca solo a los
@@ -1941,6 +1983,13 @@ window._agendaPublicarAhora = async function (id) {
     }
     setTimeout(cargar, 1500);
   } catch (err) {
+    if (err.data?.duplicate_blocks?.length) {
+      showToast('Todos los destinos están bloqueados hasta que venza el plazo. Usa la opción explícita para anular la advertencia.', 'warning');
+      await cargar();
+      if (ctx?.tipo === 'dia') verDia(ctx.fecha, { silencioso: true });
+      else if (ctx?.tipo === 'detalle') detalle(ctx.id, { silencioso: true });
+      return;
+    }
     showToast(err.message, 'error');
   }
 };
@@ -2667,7 +2716,7 @@ function abrirPlanificador(ev = null, fechaInicial = null) {
       if (r.avisos?.length) {
         cajaAvisos.innerHTML = `<div class="plan-avisos">
           <b>Vas a publicar cerca de otro post en el mismo grupo.</b>
-          <span style="display:block;margin-top:2px">No hay cooldown, así que esto NO te va a detener: es solo para que lo sepas.</span>
+          <span style="display:block;margin-top:2px">Este aviso solo compara horarios. Si el texto se repite, la regla de Configuración puede dejar el destino pendiente hasta que venza el plazo; podés anularla desde la vista del día.</span>
           <ul>${r.avisos.slice(0, 6).map(a => `<li><b>${escHtml(a.group_name)}</b> — ${escHtml(a.product_name || 'sin producto')} ${a.minutos_de_diferencia === 0 ? 'a la misma hora' : `a ${a.minutos_de_diferencia} min de diferencia`}</li>`).join('')}</ul>
         </div>`;
       } else {

@@ -2,6 +2,9 @@ import { Router } from 'express';
 import { v4 as uuid } from 'uuid';
 import { getDB, transaccion } from '../db/database.js';
 import { startGroupPublish, agendaSchedulerState, classifyFailure, CAUSAS } from '../lib/groupPublisher/index.js';
+import { getAgendaConfig } from '../lib/groupPublisher/config.js';
+import { buscarBloqueosDuplicadoEn } from '../lib/groupPublisher/limites.js';
+import { getCuentasConfig, getPublicationAccountId } from '../lib/accountConfig.js';
 import { registrarPlan } from '../lib/plans.js';
 import { planDuplicacionDia, duplicarPublicacion, acotarPlan, deshacerDuplicacion, contextoRotacion, reubicarDuplicadas } from '../lib/duplicarDia.js';
 import { aggregateEstado } from '../lib/agendaEstado.js';
@@ -82,7 +85,7 @@ router.get('/', (req, res) => {
   const destinosPorPub = new Map(ids.map(id => [id, []]));
   if (ids.length) {
     const filas = db.prepare(`
-      SELECT id, publication_id, group_name, group_url, status, scheduled_at,
+      SELECT id, publication_id, group_name, group_url, account_id, status, scheduled_at,
              published_at, notes, images, variant_text, pending_approval, updated_at
       FROM publication_queue
       WHERE publication_id IN (${ids.map(() => '?').join(',')})
@@ -98,6 +101,43 @@ router.get('/', (req, res) => {
         _ms: Number.isNaN(ms) ? null : ms,
       });
     }
+  }
+
+  const accountSettings = getCuentasConfig();
+  const modoCuentas = String(accountSettings.modo || 'alternado').toLowerCase();
+  const candidatosDedupe = [];
+  for (const p of pubs) {
+    const destinos = destinosPorPub.get(p.id) || [];
+    for (const d of destinos) {
+      if (d.status !== 'pending') continue;
+      const cuentas = modoCuentas === 'alternado'
+        ? ['A', 'B']
+        : [getPublicationAccountId(d.account_id || p.account_id, accountSettings)];
+      for (const cuenta of cuentas.filter(Boolean)) {
+        candidatosDedupe.push({
+          id: d.id,
+          group_name: d.group_name,
+          group_url: d.group_url,
+          variant_text: d.variant_text,
+          publish_text: p.publish_text,
+          dedupe_account_id: cuenta,
+        });
+      }
+    }
+  }
+  const bloqueosDedupe = buscarBloqueosDuplicadoEn(db, candidatosDedupe, getAgendaConfig(), nowMs);
+  const avisosDedupePorDestino = new Map();
+  for (const bloqueo of bloqueosDedupe) {
+    const avisos = avisosDedupePorDestino.get(bloqueo.id) || [];
+    avisos.push({
+      account_id: bloqueo.account_id,
+      previous_account_id: bloqueo.previous_account_id,
+      previous_at: bloqueo.previous_at,
+      blocked_until: bloqueo.blocked_until,
+      remaining_ms: bloqueo.remaining_ms,
+      uncertain: bloqueo.uncertain,
+    });
+    avisosDedupePorDestino.set(bloqueo.id, avisos);
   }
 
   // Horarios que la publicación tuvo antes de reprogramarse a mano. Van aparte
@@ -179,6 +219,7 @@ router.get('/', (req, res) => {
           variant_text: x.variant_text || '',
           pending_approval: !!x.pending_approval,
           updated_at: x.updated_at,
+          dedupe_warnings: avisosDedupePorDestino.get(x.id) || [],
         };
       }),
     };
@@ -217,10 +258,9 @@ router.get('/', (req, res) => {
 /**
  * Avisos de separación para el Planificador.
  *
- * Ya no hay cooldown de 4h, así que la app no va a impedir nada: la decisión es
- * del usuario. Pero avisar es otra cosa y sigue siendo útil — varios posts al
- * mismo grupo en la misma hora es exactamente el patrón que Facebook castiga.
- * NO bloquea: devuelve advertencias y el modal las muestra.
+ * Estas advertencias describen cercanía entre horarios, independientemente de
+ * si el texto coincide. La regla anti-repetición por cuenta se calcula aparte
+ * y sí bloquea temporalmente el envío automático.
  */
 router.get('/conflicts', (req, res) => {
   const db = getDB();
@@ -599,7 +639,8 @@ router.post('/duplicar-dia/deshacer', (req, res) => {
  * minutos. El resultado se lee por polling en /api/group-publish/status.
  *
  * `ids` explícitos ⇒ runGroupPublish() los filtra sobre dueCandidates() y se
- * salta pickForRun(), o sea que no aplica cap, franja, gap ni cooldown.
+ * salta pickForRun() (cap, franja y gap), pero la regla anti-repetición sigue
+ * aplicándose salvo anulación explícita por destino y cuenta.
  */
 router.post('/:id/run', (req, res) => {
   const db = getDB();
@@ -618,7 +659,19 @@ router.post('/:id/run', (req, res) => {
   // runNow: el evento puede estar agendado para más adelante, y "Publicar
   // ahora" tiene que salir igual. Sin esto, dueCandidates() filtraría los
   // destinos por scheduled_at <= now y la corrida terminaría vacía.
-  const r = startGroupPublish({ auto: false, ids, runNow: true, origen: 'manual' });
+  const overrideDestinations = req.body?.override_duplicate_destinations;
+  if (overrideDestinations !== undefined && (!Array.isArray(overrideDestinations)
+      || overrideDestinations.some(x => !x || typeof x.id !== 'string' || !ids.includes(x.id)
+        || !['A', 'B'].includes(String(x.account_id || '').toUpperCase())))) {
+    return res.status(400).json({ error: 'La anulación debe contener destinos pendientes de esta publicación.' });
+  }
+  const r = startGroupPublish({
+    auto: false,
+    ids,
+    runNow: true,
+    origen: 'manual',
+    allowDuplicateDestinations: Array.isArray(overrideDestinations) ? overrideDestinations : [],
+  });
   if (r.skipped) return res.status(409).json(r);
   res.status(202).json(r);
 });

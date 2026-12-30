@@ -1,6 +1,6 @@
 import { api } from '../db/api.js';
 import { openModal, closeModal, showToast, confirmDialog, refreshSidebarCounts } from '../core/app.js';
-import { formatUSD, formatMN, formatCommission, formatDate, generateId, sumarComisiones, ingresosDeVentas, textoComisiones } from '../utils/utils.js';
+import { formatUSD, formatMN, formatCommission, formatDate, generateId, sumarComisiones, ingresosDeVentas, textoComisiones, sumarUnidadesRegistradas, sumarUnidadesEntregadas } from '../utils/utils.js';
 import { generateSalesPDF } from '../utils/salesPdfGenerator.js';
 
 let currentContainer = null;
@@ -96,6 +96,8 @@ function renderTable(container, sales, activeFilters = {}) {
   // El valor de los productos vendidos no es ingreso.
   const ingresosTxt = textoComisiones(ingresosDeVentas(sales));
   const pendingCommissionsTxt = textoComisiones(sumarComisiones(sales, false));
+  const registradas = sumarUnidadesRegistradas(sales);
+  const unidades = sumarUnidadesEntregadas(sales);
   const exchangeRate = sales.length > 0 ? sales[0].exchange_rate : 61000;
 
   container.innerHTML = `
@@ -103,7 +105,7 @@ function renderTable(container, sales, activeFilters = {}) {
       <div class="page-header">
         <div>
           <h1>Ventas</h1>
-          <p>${sales.length} venta(s) · Ingresos: ${ingresosTxt} · Comisiones pendientes: ${pendingCommissionsTxt}</p>
+          <p>${unidades} ventas · Ingresos: ${ingresosTxt} · Comisiones pendientes: ${pendingCommissionsTxt}</p>
         </div>
         <div class="page-header-left" style="display:flex;align-items:center;gap:10px">
           <button class="btn btn--primary" onclick="window._openSaleForm(null)">
@@ -143,8 +145,8 @@ function renderTable(container, sales, activeFilters = {}) {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           </div>
           <div>
-            <div class="stat-value">${sales.filter(v => v.delivery_status === 'delivered').length}/${sales.length}</div>
-            <div class="stat-label">Entregados / Total</div>
+            <div class="stat-value">${registradas}/${unidades}</div>
+            <div class="stat-label">Registradas / Entregadas</div>
           </div>
         </div>
       </div>
@@ -182,6 +184,7 @@ function renderTable(container, sales, activeFilters = {}) {
             <thead>
               <tr>
                 <th>Producto</th>
+                <th>Cant.</th>
                 <th>Cliente</th>
                 <th>Total</th>
                 <th>Comisión</th>
@@ -194,10 +197,11 @@ function renderTable(container, sales, activeFilters = {}) {
             </thead>
             <tbody>
               ${sales.length === 0
-                ? `<tr><td colspan="9"><div class="empty-state" style="padding:32px"><h3>No hay ventas</h3><p>Registra tu primera venta</p></div></td></tr>`
+                ? `<tr><td colspan="10"><div class="empty-state" style="padding:32px"><h3>No hay ventas</h3><p>Registra tu primera venta</p></div></td></tr>`
                 : sales.map(s => `
                   <tr>
                     <td><span style="font-weight:500;font-size:.85rem">${escHtml(s.product_name || '—')}</span></td>
+                    <td>${escHtml(s.quantity ?? 1)}</td>
                     <td>
                       <div style="font-size:.85rem">${escHtml(s.client_name || '—')}</div>
                       ${s.client_phone ? `<div style="font-size:.75rem;color:var(--text-muted)">${escHtml(s.client_phone)}</div>` : ''}
@@ -562,7 +566,7 @@ window._exportSalesPDF = async function() {
     </div>
     <form id="sales-pdf-form">
       <div style="font-size:.85rem;color:var(--text-secondary);margin-bottom:12px">
-        Se exportarán las <strong id="sales-pdf-count">—</strong> venta(s).
+        Se incluirán <strong id="sales-pdf-count">—</strong> registros en el reporte.
       </div>
       <div class="form-group">
         <label>Título</label>

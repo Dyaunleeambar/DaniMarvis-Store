@@ -83,7 +83,7 @@ router.get('/', (req, res) => {
   const providers = db.prepare(`
     SELECT p.id, p.name, p.contact, p.phone, p.email, p.commission_rate, p.info, p.notes,
            p.commission_currency, p.route_days, p.commission_payment_days,
-           p.payment_methods, p.work_methods, p.warranty_conditions, p.client_texts,
+           p.payment_methods, p.work_methods, p.warranty_conditions, p.client_texts, p.order_template,
            p.created_at, p.updated_at,
            COUNT(DISTINCT pr.id) as product_count,
            COUNT(DISTINCT wr.id) as warranty_rule_count,
@@ -103,7 +103,7 @@ router.get('/:id', (req, res) => {
   const provider = db.prepare(`
     SELECT p.id, p.name, p.contact, p.phone, p.email, p.commission_rate, p.info, p.notes,
            p.commission_currency, p.route_days, p.commission_payment_days,
-           p.payment_methods, p.work_methods, p.warranty_conditions, p.client_texts,
+           p.payment_methods, p.work_methods, p.warranty_conditions, p.client_texts, p.order_template,
            p.created_at, p.updated_at,
            COUNT(DISTINCT pr.id) as product_count,
            COUNT(DISTINCT wr.id) as warranty_rule_count,
@@ -136,7 +136,7 @@ router.post('/', (req, res) => {
   const {
     contact, phone, email, info, notes, commission_currency,
     route_days, commission_payment_days, payment_methods, work_methods,
-    warranty_conditions, client_texts,
+    warranty_conditions, client_texts, order_template,
   } = req.body;
   const id = uuid();
   const provider = {
@@ -146,6 +146,7 @@ router.post('/', (req, res) => {
     route_days: route_days || '', commission_payment_days: commission_payment_days || '',
     payment_methods: payment_methods || '', work_methods: work_methods || '',
     warranty_conditions: warranty_conditions || '', client_texts: client_texts || '',
+    order_template: order_template || '',
   };
   let folder;
   try {
@@ -153,12 +154,12 @@ router.post('/', (req, res) => {
       db.prepare(`INSERT INTO providers
         (id, name, name_key, folder_key, contact, phone, email, info, notes, commission_currency,
          route_days, commission_payment_days, payment_methods, work_methods,
-         warranty_conditions, client_texts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+         warranty_conditions, client_texts, order_template)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         provider.id, provider.name, nameKey, folderKey, provider.contact, provider.phone,
         provider.email, provider.info, provider.notes, provider.commission_currency,
         provider.route_days, provider.commission_payment_days, provider.payment_methods,
-        provider.work_methods, provider.warranty_conditions, provider.client_texts
+        provider.work_methods, provider.warranty_conditions, provider.client_texts, provider.order_template
       );
       folder = createProviderFolder(name);
     });
@@ -198,7 +199,7 @@ router.put('/:id', (req, res) => {
   const {
     contact, phone, email, info, notes, commission_currency,
     route_days, commission_payment_days, payment_methods, work_methods,
-    warranty_conditions, client_texts,
+    warranty_conditions, client_texts, order_template,
   } = req.body;
   let folderMoved = false;
   try {
@@ -214,12 +215,13 @@ router.put('/:id', (req, res) => {
         work_methods = COALESCE(?, work_methods),
         warranty_conditions = COALESCE(?, warranty_conditions),
         client_texts = COALESCE(?, client_texts),
+        order_template = COALESCE(?, order_template),
         updated_at = datetime('now')
         WHERE id = ?`).run(
         name, nameKey, folderKey, contact ?? null, phone ?? null, email ?? null,
         info ?? null, notes ?? null, commission_currency ?? null,
         route_days ?? null, commission_payment_days ?? null, payment_methods ?? null,
-        work_methods ?? null, warranty_conditions ?? null, client_texts ?? null,
+        work_methods ?? null, warranty_conditions ?? null, client_texts ?? null, order_template ?? null,
         req.params.id
       );
       if (nameChanged) {
@@ -240,7 +242,7 @@ router.put('/:id', (req, res) => {
 
   const updated = db.prepare(`SELECT id, name, contact, phone, email, commission_rate, info, notes,
     commission_currency, route_days, commission_payment_days, payment_methods,
-    work_methods, warranty_conditions, client_texts, created_at, updated_at
+    work_methods, warranty_conditions, client_texts, order_template, created_at, updated_at
     FROM providers WHERE id = ?`).get(req.params.id);
   res.json(updated);
 });
