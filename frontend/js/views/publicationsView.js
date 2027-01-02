@@ -31,23 +31,23 @@ const HORA_MAX = 23;
 const VERSIONES_TEXTO_PUBLICACION = [
   {
     id: 'version1',
-    label: 'Presentación',
+    label: 'Precios',
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18M5 10v10h14V10M3 10l2-6h14l2 6M9 20v-6h6v6"/></svg>',
   },
   {
     id: 'version2',
-    label: 'Precios',
+    label: 'Presentación',
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 13-8 8-9-9V3h9l8 8a1.4 1.4 0 0 1 0 2Z"/><circle cx="7.5" cy="7.5" r="1"/></svg>',
   },
   {
     id: 'version3',
-    label: 'Envío',
+    label: 'Envío y detalles breves',
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11v11H3zM14 10h4l3 3v4h-7z"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="18" cy="19" r="1.5"/></svg>',
   },
   {
     id: 'version4',
-    label: 'Detalles',
-    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v5h5M9 12h7M9 16h7"/></svg>',
+    label: 'Detalles completos',
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="m7 8 1 1 2-2M12 8h5M7 13h10M7 17h10"/></svg>',
   },
 ];
 

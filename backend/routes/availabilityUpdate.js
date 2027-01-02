@@ -360,7 +360,7 @@ router.post('/:batchId/apply', async (req, res) => {
   try {
     transaccion(db, () => {
       for (const item of changes) {
-        const current = db.prepare('SELECT id, availability_status, reference_image FROM products WHERE id = ? AND provider_id = ?').get(item.id, batch.provider_id);
+        const current = db.prepare('SELECT id, availability_status, catalog_visible, reference_image FROM products WHERE id = ? AND provider_id = ?').get(item.id, batch.provider_id);
         if (!current) throw new Error(`El producto "${item.name}" ya no pertenece al proveedor`);
         if ((current.availability_status || 'unknown') !== item.availability_status) {
           throw new Error(`La disponibilidad de "${item.name}" cambió después del análisis. Generá una vista previa nueva.`);
@@ -377,6 +377,8 @@ router.post('/:batchId/apply', async (req, res) => {
           field: 'availability_status',
           previous: current.availability_status || 'unknown',
           next: nextAvailability,
+          previous_catalog_visible: Number(current.catalog_visible) ? 1 : 0,
+          next_catalog_visible: nextAvailability === 'unavailable' ? 0 : Number(current.catalog_visible) ? 1 : 0,
         });
       }
       db.prepare(`
@@ -400,18 +402,29 @@ router.post('/:batchId/undo', (req, res) => {
     transaccion(db, () => {
       for (const item of changes) {
         const field = item.field === 'availability_status' ? 'availability_status' : 'catalog_visible';
-        const current = db.prepare(`SELECT ${field} AS state FROM products WHERE id = ? AND provider_id = ?`).get(item.id, batch.provider_id);
-        const matches = field === 'catalog_visible'
+        const current = db.prepare(`SELECT ${field} AS state, catalog_visible FROM products WHERE id = ? AND provider_id = ?`).get(item.id, batch.provider_id);
+        const matchesState = field === 'catalog_visible'
           ? Number(current?.state) === Number(item.next)
           : (current?.state || 'unknown') === item.next;
-        if (!current || !matches) {
+        const matchesVisibility = field !== 'availability_status'
+          || item.next_catalog_visible === undefined
+          || Number(current?.catalog_visible) === Number(item.next_catalog_visible);
+        if (!current || !matchesState || !matchesVisibility) {
           throw new Error(`El estado de "${item.name}" cambió desde la actualización; no se puede restaurar sin sobrescribirlo`);
         }
       }
       for (const item of changes) {
         const field = item.field === 'availability_status' ? 'availability_status' : 'catalog_visible';
-        db.prepare(`UPDATE products SET ${field} = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?`)
-          .run(item.previous, item.id, batch.provider_id);
+        if (field === 'availability_status' && item.previous_catalog_visible !== undefined) {
+          db.prepare(`
+            UPDATE products
+            SET availability_status = ?, catalog_visible = ?, updated_at = datetime('now')
+            WHERE id = ? AND provider_id = ?
+          `).run(item.previous, item.previous_catalog_visible, item.id, batch.provider_id);
+        } else {
+          db.prepare(`UPDATE products SET ${field} = ?, updated_at = datetime('now') WHERE id = ? AND provider_id = ?`)
+            .run(item.previous, item.id, batch.provider_id);
+        }
       }
       db.prepare("UPDATE availability_update_batches SET status = 'undone', updated_at = datetime('now') WHERE id = ?").run(batch.id);
     });

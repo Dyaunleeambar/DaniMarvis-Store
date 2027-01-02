@@ -552,7 +552,7 @@ function openRoutineModal(routine) {
             </label>
           `).join('')}
         </div>
-        ${products.length === 0 ? '<small style="color:var(--text-muted);font-size:.75rem">No hay productos todavía.</small>' : '<small style="color:var(--text-muted);font-size:.75rem">Los agotados y por confirmar quedan fuera de las publicaciones automáticas, aunque sigan visibles en el catálogo.</small>'}
+        ${products.length === 0 ? '<small style="color:var(--text-muted);font-size:.75rem">No hay productos todavía.</small>' : '<small style="color:var(--text-muted);font-size:.75rem">Los agotados se ocultan del catálogo; al volver a disponibles no se publican automáticamente. Los por confirmar tampoco participan en publicaciones automáticas.</small>'}
       </div>
       <div class="form-group">
         <label>Texto personalizado (opcional)</label>

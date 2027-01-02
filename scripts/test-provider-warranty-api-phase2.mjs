@@ -10,8 +10,10 @@ process.env.DANIMARVIS_DB = path.join(tempDir, 'test.db');
 process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 
 let server;
+let closeDB = () => {};
 try {
-  const { getDB, initDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { getDB, initDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   db.prepare("INSERT INTO providers (id, name, name_key, folder_key) VALUES ('provider-warranty', 'Proveedor Garantía', 'proveedor garantia', 'proveedor_garantia')").run();
@@ -93,5 +95,6 @@ try {
   console.log('Garantías de proveedores fase 2: preview, apply y revisión de productos OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

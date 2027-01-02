@@ -1,4 +1,4 @@
-import initSqlJs from 'sql.js';
+import Database from 'better-sqlite3';
 import fs from 'fs';
 import { v4 as uuid } from 'uuid';
 import { fileURLToPath } from 'url';
@@ -10,62 +10,87 @@ import { normalizeProviderNameKey, normalizeProviderFolderKey } from '../lib/pro
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 // La ruta sale del entorno para que las pruebas puedan arrancar la base de verdad
-// contra un archivo temporal. Probar esto sin ese escape significaba correr
-// initDB() sobre la base de producción, que reescribe el archivo entero.
+// contra un archivo temporal sin ejecutar migraciones sobre la base real.
 const DB_PATH = process.env.DANIMARVIS_DB || join(__dirname, '..', 'danimarvis.db');
 
 let db = null;
 
 class Statement {
   #stmt;
-  constructor(stmt) { this.#stmt = stmt; }
+
+  constructor(stmt) {
+    this.#stmt = stmt;
+  }
 
   all(...params) {
-    if (params.length) this.#stmt.bind(params);
-    const rows = [];
-    while (this.#stmt.step()) rows.push(this.#stmt.getAsObject());
-    this.#stmt.free();
-    return rows;
+    return this.#stmt.all(...params);
   }
 
   get(...params) {
-    if (params.length) this.#stmt.bind(params);
-    const hasRow = this.#stmt.step();
-    const row = hasRow ? this.#stmt.getAsObject() : undefined;
-    this.#stmt.free();
-    return row;
+    return this.#stmt.get(...params);
   }
 
   run(...params) {
-    if (params.length) this.#stmt.bind(params);
-    this.#stmt.step();
-    const modified = db.getRowsModified();
-    this.#stmt.free();
-    // Dentro de una transacción NO se guarda: db.export() cerraría la transacción
-    // con un rollback. Lo resuelve lib/transaccion.js, que postpone el guardado.
-    if (!db.enTransaccion) saveDB();
-    return modified;
+    return Number(this.#stmt.run(...params).changes);
+  }
+}
+
+class DatabaseAdapter {
+  #database;
+
+  constructor(path) {
+    this.#database = new Database(path);
+  }
+
+  prepare(sql) {
+    return new Statement(this.#database.prepare(sql));
+  }
+
+  exec(sql) {
+    this.#database.exec(sql);
+  }
+
+  run(sql, params = []) {
+    return this.prepare(sql).run(...(Array.isArray(params) ? params : [params]));
+  }
+
+  close() {
+    this.#database.close();
+  }
+
+  backup(destination) {
+    return this.#database.backup(destination);
   }
 }
 
 export { transaccion };
 
 export function saveDB() {
-  const tmpPath = `${DB_PATH}.${process.pid}.${randomUUID()}.tmp`;
+  // SQLite persists each autocommit/COMMIT directly; kept for existing callers.
+}
+
+export async function createVerifiedDBBackup(label = 'backup') {
+  if (!db) throw new Error('Base de datos no inicializada');
+  const safeLabel = String(label).replace(/[^a-z0-9-]/gi, '-');
+  const destination = `${DB_PATH}.${safeLabel}-${Date.now()}-${randomUUID()}.db`;
   try {
-    const data = db.export();
-    fs.writeFileSync(tmpPath, Buffer.from(data));
-    fs.renameSync(tmpPath, DB_PATH);
+    await db.backup(destination);
+    const snapshot = new Database(destination, { fileMustExist: true });
+    try {
+      const journalMode = snapshot.pragma('journal_mode = DELETE', { simple: true });
+      if (journalMode !== 'delete') throw new Error(`No se pudo aislar la copia del WAL: ${journalMode}`);
+      const integrity = snapshot.pragma('integrity_check', { simple: true });
+      if (integrity !== 'ok') throw new Error(`integrity_check devolvió: ${integrity}`);
+    } finally {
+      snapshot.close();
+    }
+    return destination;
   } catch (err) {
     try {
-      fs.rmSync(tmpPath, { force: true });
+      fs.rmSync(destination, { force: true });
     } catch (cleanupError) {
-      console.error('[DB] No se pudo limpiar el archivo temporal:', cleanupError.message);
+      console.error('[DB] No se pudo limpiar una copia de seguridad inválida:', cleanupError.message);
     }
-    const bloqueo = ['EPERM', 'EACCES', 'EBUSY'].includes(err.code)
-      ? 'Comprueba que no haya otro proceso o herramienta usando la base.'
-      : '';
-    console.error(`[DB] Error al guardar ${DB_PATH}: ${err.message}`, bloqueo);
     throw err;
   }
 }
@@ -73,67 +98,58 @@ export function saveDB() {
 export async function initDB() {
   if (db) return;
 
-  const SQL = await initSqlJs();
+  db = new DatabaseAdapter(DB_PATH);
 
-  if (fs.existsSync(DB_PATH)) {
-    const buffer = fs.readFileSync(DB_PATH);
-    db = new SQL.Database(buffer);
-  } else {
-    db = new SQL.Database();
-  }
-
-  db.exec('PRAGMA foreign_keys = ON;');
-
-  // Wrap db.prepare before schema/seed so Statement.all() is available
-  const orig = db.prepare.bind(db);
-  db.prepare = (sql) => new Statement(orig(sql));
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;');
 
   // Puente con lib/transaccion.js: la transacción pone `enTransaccion` y al final
-  // llama `guardar()`. Estado visible desde el objeto db, no un módulo aparte, para
-  // que el shim de los tests pueda usar la misma función de transacción.
+  // llama `guardar()`. La capa mantiene el mismo contrato para los fixtures sql.js.
   db.enTransaccion = false;
   db.guardar = saveDB;
 
-  createSchema();
-  seedIfEmpty();
-  migrateImages();
-  migrateProductReferenceImage();
-  migrateProductAdvertisingImage();
-  migratePublishText();
-  migrateProviderInfo();
-  migrateCatalogVisible();
-  migrateProductAvailability();
-  migratePublishConfig();
-  migratePublicationDate();
-  migratePublicationProductIds();
-  migratePublicationGroupSearchQuery();
-  migratePublicationAccount();
-  migrateExportsKind();
-  migratePubQueue();
-  migratePubAgenda();
-  migrateGeneratedImages();
-  migrateSalesExchangeRate();
-  migrateCommissionCurrency();
-  migrateProviderIdentity();
-  migrateProviderDetails();
-  migrateWarrantyRules();
-  migrateWarrantyEnd();
-  migrateFacebookGroups();
-  // DESPUÉS de migrateFacebookGroups: esta migración consulta facebook_groups, y
-  // esa tabla la crea la de arriba. Con el orden viejo, una instalación nueva
-  // reventaba en el arranque con "no such table: facebook_groups" y el servidor
-  // no levantaba. El orden era el único que funcionaba porque en la base que ya
-  // existía la tabla estaba de antes.
-  migrateGroupFbId();
-  migrateRankingSnapshots();
-  migrateRankingHistory();
-  migratePageRoutines();
-  migratePageRoutinesExtended();
-  migrateAuthSecret();
-  migrateIndexes();
-  migrateCollapseQueueToSingleDestination();
-  // Antes de volcar al archivo. Si la base perdió la key, este es el último
-  // momento en que se puede reinyectar y dejar el .env con la copia al día.
+  transaccion(db, () => {
+    createSchema();
+    seedIfEmpty();
+    migrateImages();
+    migrateProductReferenceImage();
+    migrateProductAdvertisingImage();
+    migratePublishText();
+    migrateProviderInfo();
+    migrateCatalogVisible();
+    migrateProductAvailability();
+    migrateUnavailableProductVisibility();
+    migratePublishConfig();
+    migratePublicationDate();
+    migratePublicationProductIds();
+    migratePublicationGroupSearchQuery();
+    migratePublicationAccount();
+    migrateExportsKind();
+    migratePubQueue();
+    migratePubAgenda();
+    migrateGeneratedImages();
+    migrateSalesExchangeRate();
+    migrateCommissionCurrency();
+    migrateProviderIdentity();
+    migrateProviderDetails();
+    migrateWarrantyRules();
+    migrateWarrantyEnd();
+    migrateFacebookGroups();
+    // DESPUÉS de migrateFacebookGroups: esta migración consulta facebook_groups, y
+    // esa tabla la crea la de arriba. Con el orden viejo, una instalación nueva
+    // reventaba en el arranque con "no such table: facebook_groups" y el servidor
+    // no levantaba. El orden era el único que funcionaba porque en la base que ya
+    // existía la tabla estaba de antes.
+    migrateGroupFbId();
+    migrateRankingSnapshots();
+    migrateRankingHistory();
+    migratePageRoutines();
+    migratePageRoutinesExtended();
+    migrateAuthSecret();
+    migrateIndexes();
+    migrateCollapseQueueToSingleDestination();
+  });
+  // Si la base perdió la key, este es el último momento en que se puede
+  // reinyectar y dejar el .env con la copia al día.
   try {
     const { reconciliarApiKey, respaldarApiKey } = await import('../lib/secrets.js');
     const key = reconciliarApiKey(db, { onLog: (m) => console.log(m) });
@@ -147,6 +163,12 @@ export async function initDB() {
 export function getDB() {
   if (!db) throw new Error('Base de datos no inicializada. Llama a initDB() primero.');
   return db;
+}
+
+export function closeDB() {
+  if (!db) return;
+  db.close();
+  db = null;
 }
 
 // ── Contraseñas (scrypt) ────────────────────────────────────────
@@ -451,6 +473,36 @@ function migrateProductAvailability() {
   }
 }
 
+function migrateUnavailableProductVisibility() {
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS products_hide_unavailable_on_insert
+    AFTER INSERT ON products
+    WHEN NEW.availability_status = 'unavailable' AND COALESCE(NEW.catalog_visible, 0) != 0
+    BEGIN
+      UPDATE products SET catalog_visible = 0 WHERE id = NEW.id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS products_hide_unavailable_on_update
+    AFTER UPDATE OF availability_status ON products
+    WHEN NEW.availability_status = 'unavailable' AND COALESCE(NEW.catalog_visible, 0) != 0
+    BEGIN
+      UPDATE products SET catalog_visible = 0 WHERE id = NEW.id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS products_prevent_showing_unavailable
+    BEFORE UPDATE OF catalog_visible ON products
+    WHEN NEW.catalog_visible != 0 AND NEW.availability_status = 'unavailable'
+    BEGIN
+      SELECT RAISE(ABORT, 'Los productos agotados no pueden mostrarse en el catálogo');
+    END;
+  `);
+  const hidden = db.prepare(`
+    UPDATE products SET catalog_visible = 0
+    WHERE availability_status = 'unavailable' AND COALESCE(catalog_visible, 0) != 0
+  `).run();
+  if (hidden) console.log(`[DB] ${hidden} producto(s) agotado(s) oculto(s) del catálogo`);
+}
+
 function migratePublishConfig() {
   let isNew = false;
   try {
@@ -466,6 +518,11 @@ function migratePublishConfig() {
         api_key: '',
         model: 'nex-agi/nex-n2.5-mini:free',
         system_prompt: 'Genera una descripción atractiva y profesional para un producto de catálogo de ventas. Responde ÚNICAMENTE con el texto de la descripción, sin explicaciones adicionales. Incluye:\n1) Una línea con el nombre del producto y un eslogan corto separado por "–".\n2) Un párrafo descriptivo destacando características y beneficios.\n3) Una sección "Características esenciales" con bullets puntos clave.\nUsa un tono persuasivo pero profesional. Máximo 250 palabras.'
+      },
+      vision: {
+        provider: 'openrouter',
+        api_url: 'https://openrouter.ai/api/v1',
+        model: 'google/gemma-4-31b-it:free'
       },
       autopublish: {
         enabled: false,
@@ -1046,16 +1103,14 @@ function migrateCollapseQueueToSingleDestination() {
 }
 
 function seedIfEmpty() {
-  let result = db.exec('SELECT COUNT(*) as c FROM users');
-  let count = result?.[0]?.values?.[0]?.[0] || 0;
+  let count = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
   if (count === 0) {
     db.run('INSERT INTO users (id, username, name, password, role) VALUES (?, ?, ?, ?, ?)',
       ['usr-admin', 'admin', 'Administrador', hashPassword('admin123'), 'admin']);
     console.log('[DB] Usuario admin creado: admin / admin123');
   }
 
-  result = db.exec('SELECT COUNT(*) as c FROM settings');
-  count = result?.[0]?.values?.[0]?.[0] || 0;
+  count = db.prepare('SELECT COUNT(*) AS c FROM settings').get().c;
   if (count === 0) {
     db.run('INSERT INTO settings (id, exchange_rate) VALUES (1, 61000)');
     console.log('[DB] Tipo de cambio por defecto: 1 USD = 61000 MN');

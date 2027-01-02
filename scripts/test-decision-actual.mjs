@@ -26,7 +26,7 @@ mkdirSync(dir, { recursive: true });
 process.env.DANIMARVIS_DB = join(dir, 'prueba.db');
 process.env.DANIMARVIS_ENV_PATH = join(dir, 'nada.env');
 
-const { initDB, getDB } = await import('../backend/db/database.js');
+const { initDB, getDB, closeDB } = await import('../backend/db/database.js');
 const { decisionActual } = await import('../backend/lib/groupPublisher/index.js');
 await initDB();
 
@@ -34,6 +34,8 @@ const CFG = { min_gap_min: 15, max_per_hour: 4, dedupe_hours: 6, breaker_failure
 const MIN = 60000;
 const db = () => getDB();
 const setPublishConfig = (pc) => db().prepare('UPDATE settings SET publish_config = ? WHERE id = 1').run(JSON.stringify(pc));
+db().prepare('INSERT INTO publications (id, product_name, publish_text) VALUES (?, ?, ?)')
+  .run('p1', 'Publicación de prueba', 'Texto de prueba');
 
 console.log('\ndecisionActual\n');
 
@@ -102,6 +104,7 @@ console.log('\ndecisionActual\n');
   ok('sigue informando los intentos', typeof d.intentosHora === 'number' && d.intentosHora === 5, String(d.intentosHora));
 }
 
+closeDB();
 rmSync(dir, { recursive: true, force: true });
 console.log(fallos ? `\n${fallos} prueba(s) fallaron\n` : '\nTodo en verde\n');
 process.exit(fallos ? 1 : 0);

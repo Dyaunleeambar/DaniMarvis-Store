@@ -1,5 +1,6 @@
 import { api } from '../db/api.js';
 import { openModal, closeModal, showToast, confirmDialog, refreshSidebarCounts } from '../core/app.js';
+import { invalidateProductsCache } from '../services/index.js';
 
 let currentContainer = null;
 let currentProviders = [];
@@ -868,6 +869,7 @@ function bindProviderWorkspace(container, providers, provider, createMode, warra
         showToast('Proveedor creado', 'success');
       }
 
+      await invalidateProductsCache();
       refreshSidebarCounts();
       await render(currentContainer, saved.id);
     } catch (err) {
@@ -1171,6 +1173,7 @@ window._deleteProvider = async function(id) {
   if (!ok) return;
   try {
     const result = await api.deleteProvider(id);
+    await invalidateProductsCache();
     if (result.folder_cleanup_error) {
       showToast(`Proveedor eliminado, pero no se pudo limpiar su carpeta: ${result.folder_cleanup_error}`, 'warning');
     } else {

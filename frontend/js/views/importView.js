@@ -27,6 +27,19 @@ function updateEyeIcon(btn, visible) {
   btn.style.color = visible ? 'var(--success)' : 'var(--text-muted)';
 }
 
+function updateAvailabilityIcon(btn, status) {
+  const available = status === 'available';
+  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m8 12 3 3 5-6"/></svg>';
+  btn.title = available
+    ? 'Disponible. Clic para marcar agotado.'
+    : status === 'unavailable'
+      ? 'Agotado. Clic para marcar disponible.'
+      : 'Por confirmar. Clic para marcar disponible.';
+  btn.setAttribute('aria-label', btn.title);
+  btn.setAttribute('aria-pressed', String(available));
+  btn.style.color = available ? 'var(--success)' : 'var(--text-muted)';
+}
+
 function openImportImagePreview(url, name = '') {
   openModal(`
     <div class="modal-header">
@@ -117,7 +130,7 @@ function renderForm(container, providers) {
               <option value="vision" ${engine === 'vision' ? 'selected' : ''}>IA · visión (varios productos por imagen)</option>
             </select>
             <p class="import-engine-note" style="margin:4px 0 0;font-size:.72rem;color:var(--text-muted)">
-              IA usa la API de Ajustes &gt; Publicaciones y necesita un modelo con visión. Es más preciso y detecta varios productos en una misma foto.
+              IA reutiliza la API key de Configuración &gt; Plantilla de publicación y usa el endpoint/modelo de Configuración &gt; IA de visión. Detecta varios productos en una misma foto.
             </p>
           </div>
           <div class="import-config-actions" style="display:flex;align-items:center;gap:10px">
@@ -504,7 +517,8 @@ function renderResults(container, data, registeredCategories = [], projectProduc
             <div style="font-size:.72rem;color:var(--text-muted)">$${Number(p.price).toLocaleString('es-CO')} · ${p.category || 'sin categoría'} · stock ${p.stock} · ${p.availability_status === 'available' ? 'disponible' : p.availability_status === 'unavailable' ? 'agotado' : 'por confirmar'}</div>
           </div>
           <div class="import-product-actions">
-            <button type="button" class="btn btn--sm btn--ghost imp-eye-right" title="${visible ? 'Ocultar del catálogo' : 'Mostrar en catálogo'}" style="padding:3px 6px;"></button>
+            <button type="button" class="btn btn--sm btn--ghost imp-eye-right" title="${visible ? 'Ocultar del catálogo' : 'Mostrar en catálogo'}" aria-label="${visible ? 'Ocultar del catálogo' : 'Mostrar en catálogo'}" ${p.availability_status === 'unavailable' ? 'disabled' : ''} style="padding:3px 6px;"></button>
+            <button type="button" class="btn btn--sm btn--ghost imp-availability-right" title="Cambiar disponibilidad" aria-label="Cambiar disponibilidad" style="padding:3px 6px;"></button>
             <button type="button" class="btn btn--sm btn--ghost imp-product-action" data-action="edit" title="Editar producto" aria-label="Editar producto">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             </button>
@@ -529,7 +543,7 @@ function renderResults(container, data, registeredCategories = [], projectProduc
           Proveedor: <b>${escHtml(data.provider)}</b> · ${visibleImageCount} imagen(es) · ${validItems.filter(i => !i.error && !i.pending).length} producto(s) analizado(s)
         </div>
         ${folderState ? '' : `<label style="display:flex;align-items:center;gap:6px;font-size:.82rem;cursor:pointer">
-          <input type="checkbox" id="imp-hide-absent" /> Marcar agotados los que no aparecen en estas imágenes
+          <input type="checkbox" id="imp-hide-absent" /> Marcar agotados y ocultar del catálogo los que no aparecen en estas imágenes
           <small style="display:block;margin-left:20px;color:var(--text-muted)">Úsalo solo si cargaste el inventario completo; no oculta productos del catálogo.</small>
         </label>`}
       </div>
@@ -1340,17 +1354,54 @@ function renderResults(container, data, registeredCategories = [], projectProduc
       const card = btn.closest('.import-card-right');
       const visible = card.dataset.visible !== '0';
       updateEyeIcon(btn, visible);
+      const product = providerProducts.find(item => item.id === card.dataset.pid);
+      if (product?.availability_status === 'unavailable') {
+        btn.disabled = true;
+        btn.title = 'Agotado. Márcalo como disponible para mostrarlo en el catálogo.';
+        btn.setAttribute('aria-label', btn.title);
+      }
       btn.addEventListener('click', async () => {
-        const product = providerProducts.find(item => item.id === card.dataset.pid);
-        if (!product) return;
+        const currentProduct = providerProducts.find(item => item.id === card.dataset.pid);
+        if (!currentProduct) return;
         btn.disabled = true;
         try {
-          const response = await api.toggleVisibility(product.id);
-          product.catalog_visible = response.catalog_visible;
+          const response = await api.toggleVisibility(currentProduct.id);
+          currentProduct.catalog_visible = response.catalog_visible;
           await invalidateProductsCache();
           refreshSidebarCounts();
           renderRightList();
           showToast('Visibilidad actualizada', 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+    listRight.querySelectorAll('.imp-availability-right').forEach(btn => {
+      const card = btn.closest('.import-card-right');
+      const product = providerProducts.find(item => item.id === card.dataset.pid);
+      if (!product) return;
+      updateAvailabilityIcon(btn, product.availability_status || 'unknown');
+      btn.addEventListener('click', async () => {
+        const nextAvailability = product.availability_status === 'available' ? 'unavailable' : 'available';
+        btn.disabled = true;
+        try {
+          const response = await api.setAvailabilityStatus([product.id], nextAvailability);
+          if (response.updated !== 1) throw new Error('No se pudo actualizar la disponibilidad del producto');
+          product.availability_status = nextAvailability;
+          if (nextAvailability === 'unavailable') product.catalog_visible = 0;
+          await invalidateProductsCache();
+          refreshSidebarCounts();
+          renderRightList();
+          showToast(
+            nextAvailability === 'unavailable'
+              ? 'Producto agotado y oculto del catálogo'
+              : product.catalog_visible
+                ? 'Producto disponible; su visibilidad no cambió'
+                : 'Producto disponible; sigue oculto del catálogo',
+            'success',
+          );
         } catch (err) {
           showToast(err.message, 'error');
         } finally {

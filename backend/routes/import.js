@@ -6,8 +6,8 @@ import { createHash } from 'crypto';
 import sharp from 'sharp';
 import { getDB } from '../db/database.js';
 import { ocrDocument, textoConfiable, bestMatch, extractPrice } from '../lib/ocr.js';
-import { extraerConVision } from '../lib/vision.js';
-import { pareceSecretoValido } from '../lib/settingsMerge.js';
+import { extraerConVision, resolverConfiguracionVision } from '../lib/vision.js';
+import { filtrarModelosVision, listarModelosVisionOpenRouter } from '../lib/visionModels.js';
 import { resolveLocalUpload } from '../lib/imageUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,6 +17,18 @@ const router = Router();
 
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+router.get('/vision-models', async (req, res) => {
+  const query = String(req.query.q || '').trim().slice(0, 100);
+  if (!query) return res.json({ models: [] });
+  try {
+    const models = filtrarModelosVision(await listarModelosVisionOpenRouter(), query).slice(0, 100);
+    res.json({ models });
+  } catch (err) {
+    console.error('[Import] No se pudo cargar el catálogo de visión de OpenRouter:', err.message);
+    res.status(502).json({ error: err.message || 'No se pudo consultar el catálogo de OpenRouter.' });
+  }
+});
 
 function categoryFolders(db) {
   const rows = db.prepare(`
@@ -241,14 +253,11 @@ router.post('/analyze', async (req, res) => {
   if (usarVision) {
     let pc = {};
     try { pc = JSON.parse(db.prepare('SELECT publish_config FROM settings WHERE id = 1').get()?.publish_config || '{}'); } catch {}
-    const ai = pc.ai || {};
-    if (!ai.enabled || !ai.api_key) {
-      return res.status(400).json({ error: 'Motor IA: configurá la API en Ajustes > Publicaciones.' });
+    try {
+      cfgVision = resolverConfiguracionVision(pc);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
     }
-    if (!pareceSecretoValido(ai.api_key)) {
-      return res.status(400).json({ error: 'La API key guardada no es válida. Volvé a configurarla en Ajustes > Publicaciones.' });
-    }
-    cfgVision = { apiUrl: ai.api_url || '', apiKey: ai.api_key, model: ai.model || '' };
   }
 
   const products = db.prepare(
@@ -453,7 +462,7 @@ function referenceProductsForProvider(db, providerId) {
   const products = db.prepare(
     `SELECT id, name, category, reference_image
      FROM products
-     WHERE provider_id = ? AND reference_image IS NOT NULL AND reference_image <> ""`
+     WHERE provider_id = ? AND reference_image IS NOT NULL AND reference_image <> ''`
   ).all(providerId);
 
   return products

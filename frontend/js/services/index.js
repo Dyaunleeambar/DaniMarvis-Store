@@ -6,18 +6,7 @@ const PRODUCTS_CACHE_KEY = 'products:all';
 const PRODUCTS_STORE = 'products';
 
 export async function fetchProducts() {
-  try {
-    const data = await api.getProducts();
-    await dbClear(PRODUCTS_STORE);
-    if (data.length) await dbPutAll(PRODUCTS_STORE, data);
-    await setCacheTime(PRODUCTS_CACHE_KEY);
-    await setCacheTime('products', 0);
-    return data;
-  } catch (err) {
-    const cached = await dbGetAll(PRODUCTS_STORE);
-    if (cached.length > 0) return cached;
-    throw err;
-  }
+  return loadCached(PRODUCTS_CACHE_KEY, () => api.getProducts(), PRODUCTS_STORE);
 }
 
 export function invalidateProductsCache() {
@@ -54,21 +43,22 @@ export async function loadCached(key, fetcher, storeName) {
   const expired = (Date.now() - lastSync) > CACHE_TTL;
 
   if (!expired) {
-    const cached = await dbGetAll(storeName);
-    if (cached.length > 0) return cached;
+    return dbGetAll(storeName);
   }
 
+  let data;
   try {
-    const data = await fetcher();
-    await dbClear(storeName);
-    if (data.length) await dbPutAll(storeName, data);
-    await setCacheTime(key);
-    return data;
+    data = await fetcher();
   } catch (err) {
     const cached = await dbGetAll(storeName);
     if (cached.length > 0) return cached;
     throw err;
   }
+
+  await dbClear(storeName);
+  if (data.length) await dbPutAll(storeName, data);
+  await setCacheTime(key);
+  return data;
 }
 
 export function invalidateCache(key) {

@@ -12,6 +12,7 @@ process.env.DANIMARVIS_DB = dbPath;
 process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 
 let server;
+let closeDB = () => {};
 
 try {
   const SQL = await initSqlJs();
@@ -28,7 +29,8 @@ try {
   fs.writeFileSync(dbPath, Buffer.from(legacyDb.export()));
   legacyDb.close();
 
-  const { initDB, getDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { initDB, getDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   assert.equal(
@@ -123,5 +125,6 @@ try {
   console.log('Asociación de productos por lote y migración de publicaciones: OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

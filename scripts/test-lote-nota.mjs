@@ -26,7 +26,7 @@ mkdirSync(dir, { recursive: true });
 process.env.DANIMARVIS_DB = join(dir, 'prueba.db');
 process.env.DANIMARVIS_ENV_PATH = join(dir, 'nada.env');
 
-const { initDB } = await import('../backend/db/database.js');
+const { initDB, closeDB } = await import('../backend/db/database.js');
 const { notaLote } = await import('../backend/lib/groupPublisher/index.js');
 await initDB();
 
@@ -81,6 +81,7 @@ console.log('\nnotaLote\n');
   ok('sin estado con grupos: mantiene el conteo', viejoOk.includes('lote: 1/5 grupos'), viejoOk);
 }
 
+closeDB();
 rmSync(dir, { recursive: true, force: true });
 console.log(fallos ? `\n${fallos} prueba(s) fallaron\n` : '\nTodo en verde\n');
 process.exit(fallos ? 1 : 0);

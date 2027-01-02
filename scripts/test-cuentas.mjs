@@ -36,7 +36,7 @@ process.env.FB_DEBUG_PORT = '9999';
 process.env.FB_DEBUG_PROFILE = 'C:/perfiles/solo-entorno';
 process.env.PROXY_SERVER = 'http://proxy-de-entorno:8080';
 
-const { initDB, getDB } = await import('../backend/db/database.js');
+const { initDB, getDB, closeDB } = await import('../backend/db/database.js');
 const {
   getAccountConfig, getCuentasConfig, setCuentaActiva, getCuentaActivaId,
   getPublicationAccountId, ACCOUNT_DEFAULTS, normalizarFbProfile,
@@ -323,6 +323,7 @@ console.log('\n6. nada de esto toca la config de publicación');
   ok('el cursor de agenda también', r.agenda.lote_desde === 'cursor', r.agenda.lote_desde);
 }
 
+closeDB();
 rmSync(dir, { recursive: true, force: true });
 console.log(fallos ? `\n${fallos} prueba(s) fallaron\n` : '\nTodo en verde\n');
 process.exit(fallos ? 1 : 0);

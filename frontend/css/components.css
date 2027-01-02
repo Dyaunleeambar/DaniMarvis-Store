@@ -412,7 +412,7 @@ tr:hover td { background: rgba(201,132,122,.03); }
 }
 .modal-close:hover { background: var(--bg); color: var(--text); }
 
-/* ── Proveedores ───────────────────────────────────────────── */
+/* ── Configuración y proveedores ───────────────────────────── */
 .settings-layout {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
@@ -503,6 +503,91 @@ tr:hover td { background: rgba(201,132,122,.03); }
 
 .settings-publish-actions {
   margin-top: 14px;
+}
+
+.vision-model-picker {
+  position: relative;
+}
+
+.vision-model-results {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card, #fff);
+  box-shadow: var(--shadow);
+}
+
+.vision-model-results[hidden] {
+  display: none;
+}
+
+.vision-model-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.vision-model-option:last-child {
+  border-bottom: 0;
+}
+
+.vision-model-option:hover,
+.vision-model-option:focus-visible {
+  outline: none;
+  background: var(--bg);
+}
+
+.vision-model-option__name {
+  overflow: hidden;
+  font-size: .82rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vision-model-option__id {
+  grid-column: 1;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: .7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vision-model-option__badge {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(40, 199, 111, .12);
+  color: var(--success);
+  font-size: .68rem;
+  font-weight: 600;
+}
+
+.vision-model-message {
+  padding: 12px;
+  color: var(--text-secondary);
+  font-size: .8rem;
+}
+
+.vision-model-message.is-error {
+  color: var(--error);
 }
 
 .settings-panel[hidden],
@@ -2288,6 +2373,11 @@ textarea.provider-ficha__textarea--data {
 
 .import-product-actions .btn {
   padding: 3px 6px;
+}
+
+.import-product-actions .btn:disabled {
+  cursor: not-allowed;
+  opacity: .5;
 }
 
 .import-card-left:hover {

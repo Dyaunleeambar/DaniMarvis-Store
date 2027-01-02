@@ -69,6 +69,13 @@ router.post('/bulk/catalog-visibility', (req, res) => {
 
   const productIds = [...new Set(ids)];
   const db = getDB();
+  if (visible) {
+    const unavailable = db.prepare(`SELECT id FROM products WHERE availability_status = 'unavailable' AND id IN (${productIds.map(() => '?').join(',')})`)
+      .all(...productIds);
+    if (unavailable.length) {
+      return res.status(409).json({ error: 'Los productos agotados deben marcarse como disponibles antes de mostrarlos en el catálogo' });
+    }
+  }
   let updated = 0;
   try {
     transaccion(db, () => {
@@ -139,6 +146,11 @@ router.post('/catalog-selection', (req, res) => {
   if (productIds.some(id => !activeIds.has(id))) {
     return res.status(400).json({ error: 'La selección contiene productos inexistentes o inactivos; recarga el catálogo e inténtalo de nuevo' });
   }
+  const unavailable = db.prepare(`SELECT id FROM products WHERE availability_status = 'unavailable' AND id IN (${productIds.map(() => '?').join(',')})`)
+    .all(...productIds);
+  if (unavailable.length) {
+    return res.status(409).json({ error: 'Los productos agotados deben marcarse como disponibles antes de incluirlos en el catálogo' });
+  }
 
   let updated = 0;
   try {
@@ -185,9 +197,9 @@ router.post('/', (req, res) => {
     reference_image: reference_image || '',
     advertising_image: advertising_image || '',
     publish_text: publish_text || '', stock: stock || 0, status: status || 'active',
-    catalog_visible: catalogVisibility(catalog_visible),
     availability_status: availability_status || 'unknown',
   };
+  product.catalog_visible = product.availability_status === 'unavailable' ? 0 : catalogVisibility(catalog_visible);
 
   db.prepare(`INSERT INTO products (id, name, description, category, price,
     commission_type, commission_value, commission_currency, warranty, provider_id, images, image_url, reference_image, advertising_image, publish_text, stock, status, catalog_visible, availability_status)
@@ -215,6 +227,11 @@ router.put('/:id', (req, res) => {
     return res.status(400).json({ error: 'Disponibilidad inválida' });
   }
 
+  const nextAvailability = availability_status !== undefined ? availability_status : existing.availability_status || 'unknown';
+  const nextCatalogVisible = nextAvailability === 'unavailable'
+    ? 0
+    : catalogVisibility(catalog_visible, Number(existing.catalog_visible));
+
   db.prepare(`UPDATE products SET
     name = ?, description = ?, category = ?, price = ?,
     commission_type = ?, commission_value = ?, commission_currency = ?, warranty = ?,
@@ -237,8 +254,8 @@ router.put('/:id', (req, res) => {
     publish_text || '',
     parseInt(stock, 10) || 0,
     status || 'active',
-    catalogVisibility(catalog_visible, Number(existing.catalog_visible)),
-    availability_status !== undefined ? availability_status : existing.availability_status || 'unknown',
+    nextCatalogVisible,
+    nextAvailability,
     req.params.id
   );
 
@@ -250,10 +267,13 @@ router.put('/:id', (req, res) => {
 
 router.patch('/:id/visibility', (req, res) => {
   const db = getDB();
-  const existing = db.prepare('SELECT id, catalog_visible FROM products WHERE id = ?').get(req.params.id);
+  const existing = db.prepare('SELECT id, catalog_visible, availability_status FROM products WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Producto no encontrado' });
 
   const newValue = existing.catalog_visible ? 0 : 1;
+  if (newValue && existing.availability_status === 'unavailable') {
+    return res.status(409).json({ error: 'Marca el producto como disponible antes de mostrarlo en el catálogo' });
+  }
   db.prepare("UPDATE products SET catalog_visible = ?, updated_at = datetime('now') WHERE id = ?").run(newValue, req.params.id);
   res.json({ id: req.params.id, catalog_visible: newValue });
 });

@@ -9,7 +9,7 @@
  *
  * Acá se prueban ambos sin pegarle a ninguna API: se reemplaza fetch por uno falso.
  */
-import { mimeDeRuta, parsearProductos, extraerConVision, PROMPT_VISION } from '../backend/lib/vision.js';
+import { mimeDeRuta, parsearProductos, extraerConVision, resolverConfiguracionVision, PROMPT_VISION } from '../backend/lib/vision.js';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -63,7 +63,27 @@ console.log('\n5. el prompt exige JSON y prohíbe inventar precios');
   ok('prohíbe inventar', /nunca inventes/i.test(PROMPT_VISION));
 }
 
-console.log('\n6. extraerConVision arma bien la petición y parsea la respuesta');
+console.log('\n6. visión usa su modelo/URL y comparte la clave sin depender del switch de descripciones');
+{
+  const cfg = resolverConfiguracionVision({
+    ai: { enabled: false, api_url: 'https://text.example/v1', api_key: 'sk-test', model: 'modelo-texto' },
+    vision: { api_url: 'https://vision.example/v1', model: 'modelo-vision' },
+  });
+  ok('usa la URL propia de visión', cfg.apiUrl === 'https://vision.example/v1');
+  ok('usa el modelo propio de visión', cfg.model === 'modelo-vision');
+  ok('reutiliza la API key', cfg.apiKey === 'sk-test');
+  ok('la resolución funciona aunque la IA de descripciones esté apagada',
+    cfg.model === 'modelo-vision' && cfg.apiUrl === 'https://vision.example/v1');
+
+  const legacy = resolverConfiguracionVision({ ai: { api_key: 'sk-test', model: 'modelo-texto' } });
+  ok('config vieja recibe endpoint y modelo de visión por defecto',
+    legacy.apiUrl === 'https://openrouter.ai/api/v1' && legacy.model === 'google/gemma-4-31b-it:free');
+  let error = '';
+  try { resolverConfiguracionVision({ ai: { enabled: true } }); } catch (err) { error = err.message; }
+  ok('requiere una API key compartida', /API key compartida/i.test(error));
+}
+
+console.log('\n7. extraerConVision arma bien la petición y parsea la respuesta');
 {
   const tmp = join(tmpdir(), 'danimarvis-vision-test.jpg');
   writeFileSync(tmp, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
@@ -97,7 +117,7 @@ console.log('\n6. extraerConVision arma bien la petición y parsea la respuesta'
   }
 }
 
-console.log('\n7. sin configuración de IA, falla con un mensaje claro');
+console.log('\n8. sin configuración de IA, falla con un mensaje claro');
 {
   const tmp = join(tmpdir(), 'danimarvis-vision-test2.jpg');
   writeFileSync(tmp, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
@@ -110,7 +130,7 @@ console.log('\n7. sin configuración de IA, falla con un mensaje claro');
   }
 }
 
-console.log('\n8. modelo de solo texto -> mensaje claro, no el 404 crudo');
+console.log('\n9. modelo de solo texto -> mensaje claro, no el 404 crudo');
 {
   const ruta = join(tmpdir(), 'test-vision-notxt.jpg');
   writeFileSync(ruta, 'x');

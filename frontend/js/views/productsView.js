@@ -303,8 +303,11 @@ function renderTable(container, products, providers) {
 async function setFilteredAvailability(products, availabilityStatus, button) {
   const statusLabel = availabilityLabels[availabilityStatus];
   const ids = products.map(product => product.id);
+  const effect = availabilityStatus === 'unavailable'
+    ? 'También se ocultarán del catálogo; al volver a marcarlos disponibles seguirán ocultos hasta que los publiques.'
+    : 'Se conservará la visibilidad actual del catálogo y no cambiará el stock.';
   const confirmed = await confirmDialog(
-    `¿Marcar los ${ids.length} productos que coinciden con los filtros actuales como “${statusLabel}”? Esto solo cambia la disponibilidad; no altera el catálogo ni el stock.`,
+    `¿Marcar los ${ids.length} productos que coinciden con los filtros actuales como “${statusLabel}”? ${effect}`,
     { title: 'Actualizar disponibilidad', confirmText: `Marcar ${statusLabel.toLowerCase()}`, danger: false },
   );
   if (!confirmed) return;

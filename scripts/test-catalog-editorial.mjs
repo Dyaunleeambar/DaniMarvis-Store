@@ -14,9 +14,11 @@ process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 process.env.DANIMARVIS_UPLOADS = uploadsDir;
 
 let server;
+let closeDB = () => {};
 
 try {
-  const { getDB, initDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { getDB, initDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   const imagePath = '/uploads/catalog-preview-test.jpg';
@@ -32,7 +34,7 @@ try {
     JSON.stringify([imagePath]),
     'active',
     1,
-    'unavailable',
+    'available',
   );
   insertProduct('active-excluded', 'Producto excluido', '[]', 'active', 0, 'unknown');
   insertProduct('inactive-visible', 'Producto inactivo', '[]', 'archived', 1, 'available');
@@ -90,7 +92,7 @@ try {
   );
   assert.equal(
     db.prepare('SELECT availability_status FROM products WHERE id = ?').get('active-selected').availability_status,
-    'unavailable',
+    'available',
     'publicar en el catálogo no cambia la disponibilidad',
   );
 
@@ -106,5 +108,6 @@ try {
   console.log('Catálogo editorial: vista previa aislada, selección atómica y estados independientes OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

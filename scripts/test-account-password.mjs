@@ -10,11 +10,13 @@ process.env.DANIMARVIS_DB = path.join(tempDir, 'test.db');
 process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 
 let server;
+let closeDB = () => {};
 
 try {
-  const { getDB, initDB, hashPassword, verifyPassword } = await import(
+  const { getDB, initDB, hashPassword, verifyPassword, closeDB: closeDatabase } = await import(
     pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js'))
   );
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   db.prepare('INSERT INTO users (id, username, name, password, role) VALUES (?, ?, ?, ?, ?)')
@@ -81,5 +83,6 @@ try {
   console.log('Cambio de contraseña: valida la contraseña actual y guarda hashes scrypt OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

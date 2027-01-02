@@ -69,7 +69,8 @@ Los importadores proporcionan productos y se encargan del envío directo al clie
 |-----------|-----|
 | **Node.js** (v18+) | Entorno de ejecución |
 | **Express** | Framework HTTP |
-| **sql.js** | Base de datos SQLite (100% JS/WASM) |
+| **better-sqlite3** | SQLite en archivo, con escrituras incrementales y transacciones |
+| **sql.js** | Fixture SQLite en memoria para pruebas |
 | **uuid** | Generación de IDs |
 | **multer** | Subida de archivos de imágenes |
 | **sharp** | Conversión de imágenes a WebP |
@@ -205,6 +206,7 @@ El servidor lee variables de entorno opcionales. Si no están definidas, usan lo
 | `DANIMARVIS_DB` | `backend/danimarvis.db` | Ruta al archivo SQLite (usado en tests) |
 | `DANIMARVIS_ENV_PATH` | `.env` | Ruta al archivo `.env` con secretos |
 | `DANIMARVIS_UPLOADS` | `backend/uploads` | Carpeta de uploads por instancia |
+| `DANIMARVIS_BACKUPS_DIR` | `backend/backups` | Carpeta donde se guardan los respaldos |
 | `COORD_URL` | (vacío) | URL del coordinador en modo A/B; si no está seteado, esta instancia es coordinadora |
 | `COORD_TOKEN` | (requerido) | Header `X-Coord-Token` para la API de coordinación (solo en la instancia coordinadora) |
 | `ACCOUNT_ID` | `A` | Cuenta de Facebook activa: `A` o `B` |
@@ -821,14 +823,14 @@ Permite generar reportes PDF de productos con personalización completa.
 
 ## Importación / Sincronización OCR
 
-Funcionalidad para actualizar precios y disponibilidad de productos a partir de las imágenes que publica el proveedor (listas de precios en foto). Una coincidencia aplicada actualiza el precio y marca el producto como disponible. De forma opcional, se pueden marcar como agotados los productos que no aparecen, siempre que se haya cargado el inventario completo. La visibilidad en el catálogo se controla por separado.
+Funcionalidad para actualizar precios y disponibilidad de productos a partir de las imágenes que publica el proveedor (listas de precios en foto). Una coincidencia aplicada actualiza el precio y marca el producto como disponible. De forma opcional, se pueden marcar como agotados los productos que no aparecen, siempre que se haya cargado el inventario completo; al agotarse, se ocultan del catálogo. Al volver a disponibles no se publican automáticamente.
 
 ### Flujo
 
 1. **Configurar** — Elegir proveedor y carpeta donde se guardaron las imágenes (una por producto).
 2. **Analizar** — El sistema lee cada imagen con OCR (tesseract.js), detecta el texto y busca coincidencia con los productos existentes. También detecta precios en USD.
 3. **Revisar** — Para cada imagen se muestra: producto detectado (con % de coincidencia), precio detectado, precio actual y texto OCR. Se puede corregir manualmente.
-4. **Aplicar** — Actualiza precios y marca como disponibles los productos reconocidos; opcionalmente marca como agotados los productos ausentes del inventario completo. La acción de ojo para visibilidad en catálogo es independiente. Las imágenes procesadas se pueden eliminar de la carpeta.
+4. **Aplicar** — Actualiza precios y marca como disponibles los productos reconocidos; opcionalmente marca como agotados y oculta del catálogo los productos ausentes del inventario completo. La acción de ojo conserva la visibilidad manual de los productos disponibles. Las imágenes procesadas se pueden eliminar de la carpeta.
 
 ### Flujo por Vista por Categoría (clasificación de imágenes)
 
@@ -913,7 +915,7 @@ La sección **Exportaciones → Imágenes** utiliza únicamente la plantilla Ges
 
 ## Catálogo Público (GitHub Pages)
 
-El sistema genera un **catálogo web estático** con los productos activos cuya visibilidad está habilitada (`catalog_visible = 1`), ideal para compartir por WhatsApp sin depender del catálogo oficial de Meta (bloqueado para números cubanos +53). La disponibilidad (`available`, `unavailable` o `unknown`) es independiente: un producto agotado puede permanecer visible si se decide editorialmente.
+El sistema genera un **catálogo web estático** con los productos activos cuya visibilidad está habilitada (`catalog_visible = 1`), ideal para compartir por WhatsApp sin depender del catálogo oficial de Meta (bloqueado para números cubanos +53). Los productos agotados se ocultan automáticamente; los disponibles pueden mantenerse visibles u ocultos de forma independiente.
 
 ### Características
 
@@ -947,10 +949,9 @@ node scripts/generate-catalog.js
 
 ### Despliegue en GitHub Pages
 
-1. Pushear el proyecto (incluyendo `public-catalog/`) a GitHub.
-2. Ir a Settings → Pages → "Deploy from a branch".
-3. Seleccionar `main` / `public-catalog`.
-4. El sitio queda disponible en `https://<usuario>.github.io/<repo>/public-catalog/`.
+1. El workflow `.github/workflows/pages.yml` se ejecuta al hacer push a `main` y despliega la raíz del repositorio.
+2. El catálogo queda disponible en `https://<usuario>.github.io/<repo>/public-catalog/`.
+3. Si el sitio todavía muestra la versión anterior, revisa la corrida de GitHub Actions y espera a que el despliegue termine.
 
 ---
 
@@ -976,7 +977,7 @@ Los filtros no reemplazan el lote ya seleccionado: pueden cambiar la lista visib
 3. **Reordenar** — Cambiar el orden de las publicaciones con drag-and-drop.
 4. **Publicar** — Envía la publicación a Facebook (Graph API) o Instagram.
 
-En el Planificador, **Generar 4 versiones** prepara textos para un lote con enfoques de presentación, precios, envío y detalles. Los iconos y nombres de versión aparecen solo en el selector y la vista previa; no se agregan al mensaje publicado. Las formas de pago se incluyen en las versiones de precios y de envío.
+En el Planificador, **Generar 4 versiones** presenta primero la versión actual de precios y luego las tres estructuras anteriores: presentación breve, envío con hasta dos características y detalles completos. Los destinos y las garantías se adaptan a los proveedores y productos seleccionados; la versión completa usa un icono de lista. Los iconos y nombres aparecen solo en el selector y la vista previa, no en el mensaje publicado. Las formas de pago aparecen en las cuatro versiones.
 
 ### Duplicado múltiple desde el calendario
 
@@ -1216,11 +1217,7 @@ DANIMARVIS_DB=/tmp/prueba.db DANIMARVIS_ENV_PATH=/tmp/prueba.env \
 
 `npm run check` incluye `scripts/test-persistencia-config.mjs`, que verifica que la configuración sobreviva a un reinicio y que una base dañada recupere la key. Ese test también falla si toca el `.env` del proyecto: los fixtures corren contra su propio temporal.
 
-> Dos trampas de `sql.js@1.14.1` que costaron tiempo:
->
-> - El `db.prepare(...)` **crudo** no persiste y **no falla**. En la app no pasa porque `backend/db/database.js` envuelve las sentencias con un `Statement` propio que hace bind + step. En scripts sueltos, usar `db.run(sql, [params])` y verificar con una lectura después de `db.export()`.
-> - No editar `backend/danimarvis.db` con el servidor vivo: `initDB()` termina en `saveDB()` y reescribe el archivo entero desde memoria.
-> - La base debe tener un solo proceso escritor. Si Windows devuelve `EPERM` al guardar, cierra las otras instancias del servidor o cualquier herramienta que tenga abierta la base y vuelve a iniciar; no borres manualmente el `.db`, el `-wal` ni el `-shm`. El arranque ahora falla explícitamente si no puede persistir los cambios.
+> **Persistencia SQLite:** el backend abre directamente `backend/danimarvis.db`; los archivos de la versión anterior ya son SQLite estándar y no requieren conversión. Las escrituras son incrementales y las operaciones de varios pasos usan transacciones. No reemplaces ni restaures el archivo manualmente mientras una instancia antigua del servidor siga activa. Los respaldos JSON leen una instantánea SQLite consistente, incluyendo cambios en WAL.
 
 **El interruptor maestro** (`publish_config.master.on`) es una llave aparte: mientras esté en `false` no arranca **ninguna** corrida — ni del worker, ni del disparador, ni manual.
 
@@ -1326,9 +1323,7 @@ DANIMARVIS_DB=/tmp/prueba.db DANIMARVIS_ENV_PATH=/tmp/prueba.env   node -e "impo
 
 `npm run check` incluye `scripts/test-persistencia-config.mjs`, que verifica que la configuración sobreviva a un reinicio y que una base dañada recupere la key. Ese test también falla si toca el `.env` del proyecto.
 
-> **Dos trampas de `sql.js@1.14.1` que costaron tiempo:**
-> - El `db.prepare(...)` **crudo** no persiste y **no falla**. En la app no pasa porque `backend/db/database.js` envuelve las sentencias con un `Statement` propio.
-> - No editar `backend/danimarvis.db` con el servidor vivo: `initDB()` termina en `saveDB()` y reescribe el archivo entero desde memoria.
+> El backend actual usa SQLite con escrituras incrementales. Las migraciones del esquema se aplican en una transacción, y `DANIMARVIS_DB` permite probarlas sobre un archivo temporal aislado.
 
 **El interruptor maestro** (`publish_config.master.on`) es una llave aparte: mientras esté en `false` no arranca **ninguna** corrida — ni del worker, ni del disparador, ni manual.
 
@@ -1382,8 +1377,8 @@ Permite elegir qué tablas incluir y, al exportar productos, filtrar por proveed
 ### Script CLI (respaldo manual)
 
 ```bash
-npm run backup        # Exporta backup JSON a backend/backups/
-npm run restore       # Restaura backup JSON desde el prompt
+npm run backup        # Exporta un backup JSON a backend/backups/
+npm run restore       # Restaura el backup JSON más reciente
 ```
 
 Los backups también se generan **automáticamente** al arrancar el servidor y cada `${BACKUP_INTERVAL_HOURS}` (24 h por defecto) mediante `scripts/backup.js` → `createBackup()`.
@@ -1411,10 +1406,12 @@ Los backups están excluidos del repositorio (ver `.gitignore`).
 Para restaurar un backup manual desde la terminal:
 
 ```bash
-node backend/scripts/restore-backup.mjs --file backend/backups/danimarvis.db.backup-20260810
+node backend/scripts/restore-backup.mjs backend/backups/danimarvis-2026-08-10/danimarvis.json
 ```
 
-> ⚠️ La restauración elimina la base actual y reemplaza todo. Hacelo con la base respaldada y el servidor parado.
+La restauración crea primero una copia SQLite binaria verificada junto al archivo activo y aplica el JSON dentro de una transacción. Si una fila falla, se revierte la operación y la base actual permanece intacta. El comando recibe la ruta al JSON o a la carpeta del respaldo.
+
+> ⚠️ Detén la instancia antigua del servidor antes de restaurar. Conserva la copia `*.pre-restore-*.db` hasta comprobar los datos restaurados.
 
 ### Desde la API
 
@@ -1475,9 +1472,7 @@ La secuencia completa de tests está en el script `check` de `package.json`. Si 
 
 `check-imports.mjs` ahora tiene una **segunda pasada** (solo `backend`) que detecta funciones exportadas usadas sin importar. Se limita al backend a propósito: en el frontend hay nombres que llegan por HTML (`onclick="closeModal()"`), por `window` o por imports dinámicos, y daría falsos positivos. El escaneo usa un recorrido carácter a carácter para ignorar comentarios y strings, porque un `//` dentro de una URL o un apóstrofo dentro de un template partían las expresiones regulares y se comían código real.
 
-> **Trampas conocidas en `sql.js@1.14.1`:**
-> - El `db.prepare(...)` **crudo** no persiste y **no falla**. En la app no pasa porque `backend/db/database.js` envuelve las sentencias con un `Statement` propio que hace bind + step. En scripts sueltos, usar `db.run(sql, [params])` y verificar con una lectura después de `db.export()`.
-> - No editar `backend/danimarvis.db` con el servidor vivo: `initDB()` termina en `saveDB()` y reescribe el archivo entero desde memoria.
+> La versión anterior con `sql.js` exportaba el archivo completo al guardar. El backend actual ya no usa ese modo; `sql.js` se conserva para fixtures de pruebas. No reemplaces la base a mano mientras el servidor esté activo.
 
 ---
 
@@ -1531,7 +1526,7 @@ Asocia un producto, genera el texto con IA o escríbelo manualmente, y publica d
 ```
 Panel → Catálogo público → revisar selección → Guardar selección → Generar versión para publicar
 ```
-El servidor genera un catálogo web estático con los productos activos seleccionados, imágenes y botón de WhatsApp. La disponibilidad no cambia la selección. Luego haz commit y push a GitHub para actualizar GitHub Pages.
+El servidor genera un catálogo web estático con los productos activos seleccionados, imágenes y botón de WhatsApp. La disponibilidad no cambia la selección. Después usa **Publicar en GitHub Pages** para enviar solo `public-catalog/`; el workflow de GitHub Actions despliega el sitio desde `main`.
 
 ### 9. Registrar ventas
 ```
@@ -1603,7 +1598,7 @@ En **Configuración** del panel puedes definir una plantilla de texto con placeh
 - [x] Plantilla de publicaciones personalizable
 - [x] Sistema de respaldos (exportar/importar JSON)
 - [x] Control de visibilidad de productos en catálogo público
-- [x] Disponibilidad independiente de visibilidad, con estados disponible/agotado/por confirmar y edición por lote
+- [x] Disponibilidad disponible/agotado/por confirmar; al marcar agotado se oculta del catálogo y al reponerlo queda oculto hasta publicarlo manualmente
 - [x] Selección visual de productos para el catálogo público y vista maximizada
 - [x] Lista de características esenciales en tarjeta y modal del catálogo
 - [x] Vista aumentada (lightbox/zoom) con arrastre en el catálogo público
@@ -1683,6 +1678,7 @@ npm start
 | `COORD_URL` | URL del coordinador; si no está seteado, esta instancia coordina |
 | `COORD_TOKEN` | Header `X-Coord-Token` de la API de coordinación (solo coordinador) |
 | `DANIMARVIS_UPLOADS` | Carpeta de uploads por instancia (por defecto `backend/uploads`) |
+| `DANIMARVIS_BACKUPS_DIR` | Carpeta de respaldos (por defecto `backend/backups`) |
 
 ### Variables de entorno en el servidor
 
@@ -1691,14 +1687,14 @@ El servidor también lee desde `.env` (no commiteado, en `.gitignore`). Las vari
 ### Notas de despliegue
 
 - **Entorno de producción:** usa `npm start` (sin `--watch`). El modo dev (`npm run dev`) reinicia el servidor en caliente y no es para producción.
-- **Base de datos:** es SQLite en un solo archivo (`backend/danimarvis.db`). No compartir este archivo entre servidores concurrentes sin coordinación.
+- **Base de datos:** es SQLite en `backend/danimarvis.db`. Ejecuta una sola instancia de la aplicación por base para evitar duplicar workers y schedulers.
 - **Subida de imágenes:** multer limita a 5 MB por archivo; `sharp` convierte a WebP. Las imágenes se sirven bajo `/uploads`.
 - **Servidor estático:** el frontend se sirve desde `frontend/` y `/catalogo` apunta a `public-catalog/`.
 - **Backup automático:** `createBackup()` se ejecuta al arrancar y cada 24 h; los backups se guardan en `backend/backups/`.
 
 ### Despliegue del catálogo público (GitHub Pages)
 
-El catálogo público se genera con `node scripts/generate-catalog.js` → `public-catalog/index.html` → se commitea y se sube a GitHub Pages desde Settings → Pages → Deploy from a branch.
+El catálogo público se genera con `node scripts/generate-catalog.js` → `public-catalog/index.html`. El workflow `.github/workflows/pages.yml` despliega la raíz del repositorio a GitHub Pages cada vez que hay un push a `main`.
 
 ### Recomendaciones de seguridad
 

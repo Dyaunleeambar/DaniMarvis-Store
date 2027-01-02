@@ -15,6 +15,7 @@ process.env.DANIMARVIS_DB = dbPath;
 process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 
 let server;
+let closeDB = () => {};
 
 try {
   const SQL = await initSqlJs();
@@ -49,7 +50,8 @@ try {
   fs.writeFileSync(dbPath, Buffer.from(legacyDb.export()));
   legacyDb.close();
 
-  const { getDB, initDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { getDB, initDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   const migrated = db.prepare('SELECT id, catalog_visible, availability_status FROM products ORDER BY id').all();
@@ -92,6 +94,13 @@ try {
   const created = await create('Producto nuevo', 17, 'neveras');
   assert.equal(created.catalog_visible, 0, 'los productos nuevos comienzan ocultos');
   assert.equal(created.availability_status, 'unknown', 'los productos nuevos comienzan por confirmar');
+  const createdUnavailableResponse = await request('/products', 'POST', {
+    name: 'Producto agotado al crear', price: 20, provider_id: 'provider-test',
+    availability_status: 'unavailable', catalog_visible: 1,
+  });
+  assert.equal(createdUnavailableResponse.status, 201);
+  const createdUnavailable = await createdUnavailableResponse.json();
+  assert.equal(createdUnavailable.catalog_visible, 0, 'un producto creado agotado debe quedar oculto');
 
   const shown = await request(`/products/${created.id}/visibility`, 'PATCH');
   assert.equal(shown.status, 200);
@@ -134,6 +143,45 @@ try {
   });
   assert.equal(invalidAvailabilityStatus.status, 400);
 
+  const markedUnavailable = await request('/products/bulk/availability', 'POST', {
+    ids: [created.id],
+    availability_status: 'unavailable',
+  });
+  assert.equal(markedUnavailable.status, 200);
+  state = db.prepare('SELECT catalog_visible, availability_status, stock FROM products WHERE id = ?').get(created.id);
+  assert.deepEqual(state, { catalog_visible: 0, availability_status: 'unavailable', stock: 17 });
+  const unavailableVisibility = await request(`/products/${created.id}/visibility`, 'PATCH');
+  assert.equal(unavailableVisibility.status, 409);
+  const unavailableBulkVisibility = await request('/products/bulk/catalog-visibility', 'POST', {
+    ids: [created.id], visible: true,
+  });
+  assert.equal(unavailableBulkVisibility.status, 409);
+  const unavailableSelection = await request('/products/catalog-selection', 'POST', { ids: [created.id] });
+  assert.equal(unavailableSelection.status, 409);
+
+  const markedAvailable = await request('/products/bulk/availability', 'POST', {
+    ids: [created.id],
+    availability_status: 'available',
+  });
+  assert.equal(markedAvailable.status, 200);
+  state = db.prepare('SELECT catalog_visible, availability_status, stock FROM products WHERE id = ?').get(created.id);
+  assert.deepEqual(state, { catalog_visible: 0, availability_status: 'available', stock: 17 }, 'al volver a disponible conserva la ocultación');
+  const republished = await request(`/products/${created.id}/visibility`, 'PATCH');
+  assert.equal(republished.status, 200);
+  assert.deepEqual(db.prepare('SELECT catalog_visible, availability_status FROM products WHERE id = ?').get(created.id),
+    { catalog_visible: 1, availability_status: 'available' });
+  const editedUnavailable = await request(`/products/${created.id}`, 'PUT', {
+    name: 'Producto nuevo', price: 20, provider_id: 'provider-test', stock: 17,
+    availability_status: 'unavailable', catalog_visible: 1,
+  });
+  assert.equal(editedUnavailable.status, 200);
+  assert.deepEqual(db.prepare('SELECT catalog_visible, availability_status FROM products WHERE id = ?').get(created.id),
+    { catalog_visible: 0, availability_status: 'unavailable' }, 'editarlo como agotado también lo oculta');
+  await request('/products/bulk/availability', 'POST', { ids: [created.id], availability_status: 'available' });
+  assert.deepEqual(db.prepare('SELECT catalog_visible, availability_status FROM products WHERE id = ?').get(created.id),
+    { catalog_visible: 0, availability_status: 'available' });
+  await request('/products/bulk/catalog-visibility', 'POST', { ids: [created.id], visible: true });
+
   const absentProduct = await create('Producto ausente', 3, 'neveras');
   const otherCategoryProduct = await create('Producto de otra categoría', 2, 'lavadoras');
   db.prepare("UPDATE products SET catalog_visible = 1 WHERE id = ?").run(absentProduct.id);
@@ -150,7 +198,7 @@ try {
   assert.equal(importResult.applied[0].availability_status, 'available');
   assert.equal(importResult.unavailable[0].id, absentProduct.id);
   assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(created.id).catalog_visible, 1);
-  assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(absentProduct.id).catalog_visible, 1);
+  assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(absentProduct.id).catalog_visible, 0);
   assert.equal(db.prepare('SELECT availability_status FROM products WHERE id = ?').get(absentProduct.id).availability_status, 'unavailable');
   assert.equal(db.prepare('SELECT availability_status FROM products WHERE id = ?').get(otherCategoryProduct.id).availability_status, 'unknown');
 
@@ -173,10 +221,10 @@ try {
     db.prepare('SELECT id, availability_status, catalog_visible, stock FROM products WHERE id IN (?, ?) ORDER BY id')
       .all(created.id, secondBulkProduct.id),
     [
-      { id: created.id, availability_status: 'unavailable', catalog_visible: 1, stock: 17 },
+        { id: created.id, availability_status: 'unavailable', catalog_visible: 0, stock: 17 },
       { id: secondBulkProduct.id, availability_status: 'unavailable', catalog_visible: 0, stock: 5 },
     ].sort((a, b) => a.id.localeCompare(b.id)),
-    'el lote actualiza varios productos sin alterar catálogo ni stock',
+    'el lote oculta los productos agotados sin alterar el stock',
   );
 
   const availableProduct = await create('Producto presente', 8);
@@ -222,7 +270,7 @@ try {
   const applied = await request(`/availability-update/${batchId}/apply`, 'POST', { confirm_complete_inventory: true });
   assert.equal(applied.status, 200, (await applied.clone().json()).error);
   assert.equal(db.prepare('SELECT availability_status FROM products WHERE id = ?').get(unavailableProduct.id).availability_status, 'unavailable');
-  assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(unavailableProduct.id).catalog_visible, 1);
+  assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(unavailableProduct.id).catalog_visible, 0);
   assert.equal(db.prepare('SELECT availability_status FROM products WHERE id = ?').get(availableProduct.id).availability_status, 'available');
   assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(availableProduct.id).catalog_visible, 0);
 
@@ -250,8 +298,25 @@ try {
   assert.equal(db.prepare('SELECT catalog_visible FROM products WHERE id = ?').get(legacyUndoProduct.id).catalog_visible, 0);
   assert.equal(db.prepare('SELECT availability_status FROM products WHERE id = ?').get(legacyUndoProduct.id).availability_status, 'unknown');
 
-  console.log('Disponibilidad y publicación de productos: migración, alta, importación y actualización independientes OK');
+  await new Promise(resolve => server.close(resolve));
+  server = null;
+  db.exec(`
+    DROP TRIGGER products_hide_unavailable_on_insert;
+    DROP TRIGGER products_hide_unavailable_on_update;
+    DROP TRIGGER products_prevent_showing_unavailable;
+  `);
+  db.prepare("UPDATE products SET availability_status = 'unavailable', catalog_visible = 1 WHERE id = ?").run(created.id);
+  closeDB();
+  await initDB();
+  assert.deepEqual(
+    getDB().prepare('SELECT catalog_visible, availability_status FROM products WHERE id = ?').get(created.id),
+    { catalog_visible: 0, availability_status: 'unavailable' },
+    'el arranque oculta los productos agotados que ya estaban visibles',
+  );
+
+  console.log('Disponibilidad y catálogo: agotados ocultos, reposición manual y deshacer seguro OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

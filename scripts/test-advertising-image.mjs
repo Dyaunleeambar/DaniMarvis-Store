@@ -8,8 +8,10 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'danimarvis-advertising-')
 process.env.DANIMARVIS_DB = path.join(tempDir, 'test.db');
 process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 
+let closeDB = () => {};
 try {
-  const { initDB, getDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { initDB, getDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   const columns = db.prepare('PRAGMA table_info(products)').all();
@@ -38,5 +40,6 @@ try {
 
   console.log('Imagen publicitaria: migración, persistencia y vinculación en Planificador OK');
 } finally {
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

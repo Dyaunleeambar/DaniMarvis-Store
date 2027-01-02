@@ -60,6 +60,12 @@ export async function publishCatalog(repoPath) {
     throw new CatalogPublishError('Git está en estado detached HEAD; cambia a una rama antes de publicar.', { status: 409 });
   }
   await runGit(repoRoot, ['check-ref-format', '--branch', branch], 'validar la rama actual');
+  if (branch !== 'main') {
+    throw new CatalogPublishError(
+      `GitHub Pages solo se despliega desde main. Cambia a main antes de publicar (rama actual: "${branch}").`,
+      { status: 409 },
+    );
+  }
   await runGit(repoRoot, ['remote', 'get-url', 'origin'], 'verificar el remoto origin');
 
   let upstream;

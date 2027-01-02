@@ -50,8 +50,10 @@ const repoTestFolders = [
 ];
 
 let server;
+let closeDB = () => {};
 try {
-  const { getDB, initDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { getDB, initDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   const providerColumns = db.prepare('PRAGMA table_info(providers)').all().map(row => row.name);
@@ -136,6 +138,7 @@ try {
   console.log('Proveedores fase 1: borrado, colisiones, garantía y escape OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
   for (const folder of repoTestFolders) {
     fs.rmSync(path.join(repoImportDir, folder), { recursive: true, force: true });

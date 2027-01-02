@@ -63,6 +63,8 @@ console.log('\n3. con la base real: el mensaje es EXACTO\n');
   const db = () => getDB();
   const sql = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
   const iso = (ms) => new Date(ms).toISOString();
+  db().prepare('INSERT INTO publications (id, product_name, publish_text) VALUES (?, ?, ?)')
+    .run('p1', 'Publicación de prueba', 'Texto de prueba');
   const insertar = (id, estado, ms) => db().prepare(
     "INSERT INTO publication_queue (id, publication_id, group_name, status, published_at, updated_at) VALUES (?, 'p1', ?, ?, ?, ?)"
   ).run(id, 'G' + id, estado, estado === 'published' ? iso(ms) : null, sql(ms));

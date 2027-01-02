@@ -228,6 +228,7 @@ export const api = {
   importPrepareCategories: (data) => request('POST', '/import/prepare-categories', data),
   importAssignImage: (data) => request('POST', '/import/assign-image', data),
   importBrowse: (data) => request('POST', '/import/browse', data),
+  importVisionModels: (query) => request('GET', `/import/vision-models?q=${encodeURIComponent(query)}`),
   importAnalyze: (data) => request('POST', '/import/analyze', data),
   importSyncReferenceImages: (data) => request('POST', '/import/sync-reference-images', data),
   importCompareSingleImage: (data) => request('POST', '/import/compare-single-image', data),

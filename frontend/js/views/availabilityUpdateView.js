@@ -411,7 +411,7 @@ function renderView(container, providers, history) {
         </div>` : ''}
       </div>
       ${makeFilteredSection('Pasarían a disponible', 'available', available, item => productRow(item, `${availabilityLabel(item.availability_status)} → Disponible`))}
-      ${makeFilteredSection('Pasarían a agotado', 'unavailable', unavailable, item => productRow(item, `${availabilityLabel(item.availability_status)} → Agotado`))}
+      ${makeFilteredSection('Pasarían a agotado y se ocultarán del catálogo', 'unavailable', unavailable, item => productRow(item, `${availabilityLabel(item.availability_status)} → Agotado`))}
       ${makeFilteredSection('Ya tienen la disponibilidad esperada', 'unchanged', unchanged, item => productRow(item, availabilityLabel(item.availability_status)))}
       ${makeFilteredSection(
         'Productos por revisar',

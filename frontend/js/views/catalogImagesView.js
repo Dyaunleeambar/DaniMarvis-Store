@@ -1,6 +1,7 @@
 import { API_BASE } from '../core/config.js';
 import { confirmDialog, showToast } from '../core/app.js';
 import { api } from '../db/api.js';
+import { invalidateProductsCache } from '../services/index.js';
 
 const availabilityLabels = {
   available: 'Disponible',
@@ -169,9 +170,9 @@ function renderView(state) {
       <div class="card catalog-focus-hide" style="margin-top:16px">
         <h3 style="margin-bottom:8px">Publicar en GitHub Pages</h3>
         <p style="font-size:.85rem;line-height:1.6;color:var(--text-secondary)">
-          Guarda la selección después de revisarla y genera la versión final. El servidor actualiza
-          <code>public-catalog/index.html</code> y sus imágenes en este proyecto; luego debes subir
-          los cambios del repositorio con GitHub Desktop o <code>git push</code>. La generación no hace push automáticamente.
+          Guarda la selección y genera la versión final local. Después, <b>Publicar en GitHub Pages</b>
+          crea un commit y hace push solo de <code>public-catalog/</code> a <code>main</code>.
+          GitHub Actions despliega el sitio al terminar; el push no publica los demás cambios del proyecto.
         </p>
       </div>
 
@@ -299,6 +300,7 @@ async function saveSelection(state) {
   button.disabled = true;
   try {
     await api.setCatalogSelection(ids);
+    await invalidateProductsCache();
     state.savedIds = new Set(state.selectedIds);
     state.container.querySelector('#catalog-editorial-frame').contentWindow.postMessage({
       type: 'catalog-editorial-saved',
@@ -352,7 +354,7 @@ async function generateFinalCatalog(state) {
 
 async function publishCatalogToGitHub(state, button) {
   const confirmed = await confirmDialog(
-    'Se creará un commit y se hará push solo de public-catalog/ a origin en la rama configurada. Los demás cambios del proyecto no se incluirán. ¿Continuar?',
+    'Se creará un commit y se hará push solo de public-catalog/ a origin/main. Los demás cambios del proyecto no se incluirán. ¿Continuar?',
     { title: 'Publicar catálogo en GitHub Pages', confirmText: 'Commit y push', danger: false },
   );
   if (!confirmed) return;
@@ -365,24 +367,42 @@ async function publishCatalogToGitHub(state, button) {
     if (resultArea) {
       const status = document.createElement('p');
       status.style.cssText = 'margin:8px 0 0;color:var(--success);font-size:.85rem';
-      status.textContent = `Commit ${result.commit} enviado a origin/${result.branch}. GitHub Pages se actualizará cuando termine su despliegue.`;
+      status.textContent = `Push completado: commit ${result.commit} enviado a origin/${result.branch}. GitHub Actions está desplegando el catálogo.`;
       resultArea.append(status);
+      const links = document.createElement('p');
+      links.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 0;font-size:.82rem';
+      const catalogLink = document.createElement('a');
+      catalogLink.href = 'https://dyaunleeambar.github.io/DaniMarvis-Store/public-catalog/';
+      catalogLink.target = '_blank';
+      catalogLink.rel = 'noopener';
+      catalogLink.textContent = 'Abrir catálogo público';
+      const workflowLink = document.createElement('a');
+      workflowLink.href = 'https://github.com/Dyaunleeambar/DaniMarvis-Store/actions/workflows/pages.yml';
+      workflowLink.target = '_blank';
+      workflowLink.rel = 'noopener';
+      workflowLink.textContent = 'Ver estado del despliegue en GitHub Actions';
+      links.append(catalogLink, workflowLink);
+      resultArea.append(links);
     }
-    button.textContent = 'Publicado en GitHub';
-    showToast('Catálogo enviado a GitHub Pages', 'success');
+    button.textContent = 'Despliegue en curso';
+    showToast('Push completado; GitHub Pages se actualiza al terminar el despliegue.', 'success');
   } catch (err) {
+    let statusMessage;
     if (err.data?.committed) {
       button.textContent = 'Push pendiente';
-      const resultArea = state.container?.querySelector('#catalog-generation-result');
-      if (resultArea) {
-        const status = document.createElement('p');
-        status.style.cssText = 'margin:8px 0 0;color:var(--error);font-size:.85rem';
-        status.textContent = `El commit ${err.data.commit} quedó local, pero no se subió. Corrige Git y haz push de origin/${err.data.branch} desde el repositorio.`;
-        resultArea.append(status);
-      }
+      statusMessage = `El commit ${err.data.commit} quedó local, pero no se subió. Corrige Git y haz push de origin/${err.data.branch} desde el repositorio.`;
     } else {
       button.disabled = false;
       button.textContent = 'Reintentar publicación';
+      statusMessage = `La publicación no se completó: ${err.message}`;
+    }
+    const resultArea = state.container?.querySelector('#catalog-generation-result');
+    if (resultArea) {
+      const status = document.createElement('p');
+      status.setAttribute('role', 'alert');
+      status.style.cssText = 'margin:8px 0 0;color:var(--error);font-size:.85rem';
+      status.textContent = statusMessage;
+      resultArea.append(status);
     }
     showToast(err.message, 'error');
   }

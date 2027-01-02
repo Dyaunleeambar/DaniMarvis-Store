@@ -60,8 +60,8 @@ function aplicarSecreto(destino, nombre, incoming, vigente, quitar) {
  * Fusiona la config entrante con la vigente.
  *
  * - Las claves de primer nivel que no llegan se conservan.
- * - `ai`, `facebook` y `agenda` se mezclan campo por campo, para que mandar solo
- *   la API key no borre la URL, el modelo ni el system_prompt.
+ * - `ai`, `vision`, `facebook` y `agenda` se mezclan campo por campo, para que
+ *   guardar parcialmente una configuración no borre campos hermanos.
  * - `agenda` va campo por campo por el cursor de rotación: `lote_desde` lo
  *   guarda el publicador en `pc.agenda.lote_desde` mientras corre, y el
  *   formulario de Ajustes manda `agenda` con solo `auto`/`tick_min`/
@@ -90,6 +90,7 @@ export function mergePublishConfig(existing = {}, incoming = {}) {
   const ai = { ...(actual.ai || {}), ...(nuevo.ai || {}) };
   const facebook = { ...(actual.facebook || {}), ...(nuevo.facebook || {}) };
   const agenda = { ...(actual.agenda || {}), ...(nuevo.agenda || {}) };
+  const vision = { ...(actual.vision || {}), ...(nuevo.vision || {}) };
 
   aplicarSecreto(
     ai, 'api_key',
@@ -106,6 +107,7 @@ export function mergePublishConfig(existing = {}, incoming = {}) {
   delete facebook.remove_fb_token;
 
   const salida = { ...actual, ...nuevo, ai, facebook, agenda };
+  if ('vision' in actual || 'vision' in nuevo) salida.vision = vision;
 
   // `tiempos` (Ajustes > Tiempos): el formulario manda el perfil, los valores del
   // perfil personalizado y la confirmación rápida. Se mezcla campo por campo para

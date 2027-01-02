@@ -93,6 +93,7 @@ ok('upsert agrega los nuevos', cat.some(g => g.id === 'gz' && g.name === 'Zeta')
 
 console.log('coordinación: reparto en huecos (distribuir)');
 const t = (s) => new Date(s).getTime();
+db.prepare("INSERT INTO publications (id, product_name, publish_text) VALUES ('pa', 'Publicación de prueba', 'Texto de prueba')").run();
 db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, scheduled_at) VALUES ('qa1','pa','G1','pending','2026-10-05 10:00:00')").run();
 db.prepare("INSERT INTO publication_queue (id, publication_id, group_name, status, scheduled_at) VALUES ('qa2','pa','G2','pending','2026-10-05 10:20:00')").run();
 const dist = coord.localDistribuir({ ini: t('2026-10-05T09:00:00'), fin: t('2026-10-05T11:00:00'), cantidad: 2 });

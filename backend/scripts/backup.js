@@ -1,4 +1,4 @@
-import initSqlJs from 'sql.js';
+import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
@@ -7,9 +7,9 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const BACKEND_DIR = path.join(__dirname, '..');
-const DB_PATH = path.join(BACKEND_DIR, 'danimarvis.db');
-const UPLOADS_DIR = path.join(BACKEND_DIR, 'uploads');
-const BACKUPS_DIR = path.join(BACKEND_DIR, 'backups');
+const DB_PATH = process.env.DANIMARVIS_DB || path.join(BACKEND_DIR, 'danimarvis.db');
+const UPLOADS_DIR = process.env.DANIMARVIS_UPLOADS || path.join(BACKEND_DIR, 'uploads');
+const BACKUPS_DIR = process.env.DANIMARVIS_BACKUPS_DIR || path.join(BACKEND_DIR, 'backups');
 
 const KEEP = parseInt(process.env.BACKUP_KEEP || '3', 10);
 const MAX_AGE_HOURS = parseInt(process.env.BACKUP_MAX_AGE_HOURS || '24', 10);
@@ -127,8 +127,9 @@ function podarDrive() {
 }
 
 function tableNames(db) {
-  const r = db.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
-  return r.length && r[0].values.length ? r[0].values.map(v => String(v[0])) : [];
+  return db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all()
+    .map(row => String(row.name));
 }
 
 function timestamp() {
@@ -175,14 +176,16 @@ export async function createBackup({ force = false } = {}) {
   const destDir = path.join(BACKUPS_DIR, name);
   fs.mkdirSync(destDir, { recursive: true });
 
-  const SQL = await initSqlJs();
-  const db = new SQL.Database(fs.readFileSync(DB_PATH));
+  const db = new Database(DB_PATH, { readonly: true, fileMustExist: true });
   const data = { version: 2, exported_at: new Date().toISOString() };
-  for (const t of tableNames(db)) {
-    const r = db.exec(`SELECT * FROM ${t}`);
-    data[t] = r.length && r[0].values.length
-      ? r[0].values.map(v => Object.fromEntries(r[0].columns.map((c, i) => [c, v[i]])))
-      : [];
+  try {
+    db.transaction(() => {
+      for (const t of tableNames(db)) {
+        data[t] = db.prepare(`SELECT * FROM "${t.replace(/"/g, '""')}"`).all();
+      }
+    })();
+  } finally {
+    db.close();
   }
   const jsonPath = path.join(destDir, 'danimarvis.json');
   fs.writeFileSync(jsonPath, JSON.stringify(data, null, 2));

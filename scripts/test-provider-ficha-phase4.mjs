@@ -12,8 +12,10 @@ process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 process.env.DANIMARVIS_IMPORT_DIR = path.join(tempDir, 'precios-importacion');
 
 let server;
+let closeDB = () => {};
 try {
-  const { getDB, initDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { getDB, initDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   const columns = db.prepare('PRAGMA table_info(providers)').all().map(row => row.name);
@@ -252,5 +254,6 @@ try {
   console.log('Ficha de proveedor fase 4: migración, persistencia y pestañas OK');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

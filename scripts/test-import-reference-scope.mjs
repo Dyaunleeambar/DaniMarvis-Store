@@ -17,6 +17,7 @@ process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 process.env.DANIMARVIS_UPLOADS = uploadsDir;
 
 let server;
+let closeDB = () => {};
 
 try {
   const stripes = [
@@ -31,7 +32,8 @@ try {
   await sharp(Buffer.from(solid)).png().toFile(path.join(uploadsDir, 'provider-b.png'));
   fs.copyFileSync(path.join(uploadsDir, 'provider-a.png'), path.join(sourceDir, 'source.png'));
 
-  const { initDB, getDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { initDB, getDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
   const db = getDB();
   db.prepare('INSERT INTO providers (id, name) VALUES (?, ?)').run('provider-a', 'Proveedor A');
@@ -89,5 +91,6 @@ try {
   console.log('Importar/Sincronizar: las referencias se limitan al proveedor seleccionado');
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

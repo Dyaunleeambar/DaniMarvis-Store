@@ -1,10 +1,11 @@
-import initSqlJs from 'sql.js';
+import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, '..', 'danimarvis.db');
+const DB_PATH = process.env.DANIMARVIS_DB || path.join(__dirname, '..', 'danimarvis.db');
 const BACKUPS_DIR = path.join(__dirname, '..', 'backups');
 
 // Las tablas NO se listan a mano: se leen de la base. La lista fija que había
@@ -41,45 +42,82 @@ if (!src) {
   process.exit(1);
 }
 
-const SQL = await initSqlJs();
-const db = new SQL.Database(fs.readFileSync(DB_PATH));
 const data = JSON.parse(fs.readFileSync(src.jsonPath, 'utf8'));
+const db = new Database(DB_PATH, { fileMustExist: true });
+db.pragma('busy_timeout = 5000');
+const backupPath = `${DB_PATH}.pre-restore-${Date.now()}-${randomUUID()}.db`;
+const quoteIdentifier = (identifier) => `"${String(identifier).replace(/"/g, '""')}"`;
 
-const r = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
-const ALL_TABLES = r.length && r[0].values.length ? r[0].values.map(v => String(v[0])) : [];
+try {
+  const originalCounts = new Map(
+    db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all()
+      .map(({ name }) => [name, db.prepare(`SELECT COUNT(*) AS c FROM ${quoteIdentifier(name)}`).get().c]),
+  );
+  await db.backup(backupPath);
 
-function q(val) {
-  if (val === null || val === undefined) return 'NULL';
-  if (typeof val === 'number') return val;
-  return "'" + String(val).replace(/'/g, "''") + "'";
-}
-
-for (const t of ALL_TABLES) {
-  if (!Array.isArray(data[t])) continue;
-  const rows = data[t];
-
-  const existing = db.exec(`SELECT name FROM pragma_table_info('${t}')`);
-  const validCols = existing.length ? new Set(existing[0].values.map(v => v[0])) : new Set();
-
-  // La tabla que vino VACÍA también se vacía. Con el `continue` que había antes
-  // quedaba con los datos del momento y el resultado no era la foto de esa
-  // fecha: era un mezcla de dos. Lo que decide el borrado es que la tabla esté
-  // en el JSON, no que tenga filas.
-  db.exec('DELETE FROM ' + t);
-  let n = 0;
-  for (const r of rows) {
-    const keys = Object.keys(r).filter(k => validCols.has(k));
-    if (!keys.length) continue;
-    const cols = keys.join(', ');
-    const vals = keys.map(k => q(r[k])).join(', ');
-    db.exec(`INSERT INTO ${t} (${cols}) VALUES (${vals})`);
-    n++;
+  const snapshot = new Database(backupPath, { fileMustExist: true });
+  try {
+    const journalMode = snapshot.pragma('journal_mode = DELETE', { simple: true });
+    if (journalMode !== 'delete') {
+      throw new Error(`La copia previa sigue dependiendo de WAL: ${journalMode}`);
+    }
+    if (snapshot.pragma('integrity_check', { simple: true }) !== 'ok') {
+      throw new Error('La copia de seguridad previa a la restauración no pasó integrity_check');
+    }
+    for (const [table, count] of originalCounts) {
+      const savedCount = snapshot.prepare(`SELECT COUNT(*) AS c FROM ${quoteIdentifier(table)}`).get().c;
+      if (savedCount !== count) {
+        throw new Error(`La copia previa no coincide en ${table}: ${savedCount} de ${count} filas`);
+      }
+    }
+  } finally {
+    snapshot.close();
   }
-  console.log(`Restaurados ${n} registros en ${t}`);
-}
+  console.log('Copia de seguridad previa verificada:', backupPath);
 
-fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
-console.log('Base de datos guardada en', DB_PATH);
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all()
+    .map(({ name }) => name);
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      for (const table of tables) {
+        if (!Array.isArray(data[table])) continue;
+        const rows = data[table];
+        const quotedTable = quoteIdentifier(table);
+        const columns = new Set(db.prepare(`PRAGMA table_info(${quotedTable})`).all().map(column => column.name));
+
+        // Las tablas vacías del respaldo también se limpian para restaurar la foto exacta.
+        db.prepare(`DELETE FROM ${quotedTable}`).run();
+        const statements = new Map();
+        let restored = 0;
+        for (const row of rows) {
+          const keys = Object.keys(row).filter(key => columns.has(key));
+          if (!keys.length) continue;
+          const signature = keys.join('\u0000');
+          let entry = statements.get(signature);
+          if (!entry) {
+            const quotedColumns = keys.map(quoteIdentifier).join(', ');
+            const placeholders = keys.map(() => '?').join(', ');
+            entry = {
+              insert: db.prepare(`INSERT INTO ${quotedTable} (${quotedColumns}) VALUES (${placeholders})`),
+              keys,
+            };
+            statements.set(signature, entry);
+          }
+          entry.insert.run(...entry.keys.map(key => row[key] ?? null));
+          restored++;
+        }
+        console.log(`Restaurados ${restored} registros en ${table}`);
+      }
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+} finally {
+  db.close();
+}
 
 if (src.imagesDir && fs.existsSync(src.imagesDir)) {
   const uploadsDir = path.join(__dirname, '..', 'uploads');

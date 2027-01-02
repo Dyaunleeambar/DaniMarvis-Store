@@ -29,6 +29,13 @@ try {
   git(repo, ['remote', 'add', 'origin', remote]);
   git(repo, ['push', '--set-upstream', 'origin', 'main']);
 
+  git(repo, ['checkout', '-b', 'preview']);
+  await assert.rejects(
+    () => publishCatalog(repo),
+    error => error.status === 409 && /solo se despliega desde main/.test(error.message),
+  );
+  git(repo, ['checkout', 'main']);
+
   fs.writeFileSync(path.join(repo, 'README.md'), 'unrelated staged change\n');
   git(repo, ['add', '--', 'README.md']);
   fs.writeFileSync(path.join(repo, 'public-catalog', 'index.html'), 'new catalog\n');

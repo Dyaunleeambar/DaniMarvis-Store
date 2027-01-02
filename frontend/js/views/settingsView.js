@@ -33,6 +33,7 @@ function organizarConfiguracion(container) {
   const passwordCard = page?.querySelector('#change-password-form')?.closest('.card');
   const publishForm = page?.querySelector('#publish-template-form');
   const publishCard = publishForm?.closest('.card');
+  const visionCard = page?.querySelector('#vision-config-form')?.closest('.card');
   const accountsCard = page?.querySelector('#cuentas-form')?.closest('.card');
   const textMethodCard = page?.querySelector('#metodo-texto-form')?.closest('.card');
   const timingsCard = page?.querySelector('#tiempos-form')?.closest('.card');
@@ -41,7 +42,7 @@ function organizarConfiguracion(container) {
     [...card.children].some(child => child.tagName === 'H3' && child.textContent.trim() === 'Info')
   );
   if (!page || !header || !exchangeCard || !infoCard || !passwordCard || !publishForm
-      || !publishCard || !accountsCard || !textMethodCard || !timingsCard || !categoriesCard) {
+      || !publishCard || !visionCard || !accountsCard || !textMethodCard || !timingsCard || !categoriesCard) {
     throw new Error('No se pudieron organizar todos los apartados de Configuración.');
   }
 
@@ -78,32 +79,28 @@ function organizarConfiguracion(container) {
     return panel;
   };
 
-  const publishPanel = (id, label, content, useTemplateCard = false) => {
-    if (useTemplateCard) {
-      publishCard.style.marginTop = '0';
-      publishCard.append(content);
-      return makePanel(id, label, null, publishCard);
-    }
-    const panel = makePanel(id, label, content);
-    return panel;
-  };
-
   publishForm.remove();
   publishCard.append(templateFields, aiSection, facebookSection);
   const templatePanel = makePanel('template', 'Plantilla de publicación y generación con IA', null, publishCard);
-  const masterPanel = publishPanel('master', 'Interruptor maestro del publicador', masterSection);
-  const agendaPanel = publishPanel('agenda', 'Disparador por fecha', agendaSection);
-  const workerPanel = publishPanel('worker', 'Worker con límites', workerSection);
-  const rankingPanel = publishPanel('ranking', 'Ranking de grupos', rankingSection);
+  const masterPanel = makePanel('master', 'Interruptor maestro del publicador', masterSection);
+  const agendaPanel = makePanel('agenda', 'Disparador por fecha', agendaSection);
+  const workerPanel = makePanel('worker', 'Worker con límites', workerSection);
+  const rankingPanel = makePanel('ranking', 'Ranking de grupos', rankingSection);
   publishActions.classList.add('settings-publish-actions');
   publishForm.classList.add('settings-publish-form');
   publishForm.append(templatePanel, masterPanel, agendaPanel, workerPanel, rankingPanel, publishActions);
 
+  const exchangeContent = document.createElement('div');
+  exchangeContent.className = 'grid-2';
+  exchangeContent.style.alignItems = 'start';
+  exchangeContent.append(exchangeCard, infoCard);
+  const exchangePanel = makePanel('exchange', 'Tipo de cambio', null, exchangeContent);
+
   const panelDefinitions = [
-    ['exchange', 'Tipo de cambio', exchangeCard],
-    ['info', 'Info', infoCard],
+    ['exchange', 'Tipo de cambio'],
     ['password', 'Cambiar contraseña', passwordCard],
     ['template', 'Plantilla de publicación · IA opcional', null],
+    ['vision', 'IA de visión · Importar/Sincronizar', visionCard],
     ['master', 'Interruptor maestro del publicador', null],
     ['agenda', 'Disparador por fecha', null],
     ['worker', 'Worker con límites (opcional)', null],
@@ -133,10 +130,10 @@ function organizarConfiguracion(container) {
   const content = document.createElement('div');
   content.className = 'settings-content';
   const panels = new Map([
-    ['exchange', makePanel('exchange', 'Tipo de cambio', null, exchangeCard)],
-    ['info', makePanel('info', 'Info', null, infoCard)],
+    ['exchange', exchangePanel],
     ['password', makePanel('password', 'Cambiar contraseña', null, passwordCard)],
     ['template', templatePanel],
+    ['vision', makePanel('vision', 'IA de visión para Importar/Sincronizar', null, visionCard)],
     ['master', masterPanel],
     ['agenda', agendaPanel],
     ['worker', workerPanel],
@@ -175,6 +172,7 @@ function organizarConfiguracion(container) {
   sidebar.querySelectorAll('[data-settings-target]').forEach(button => {
     button.addEventListener('click', () => activatePanel(button.dataset.settingsTarget));
   });
+  if (!panels.has(activeSettingsPanel)) activeSettingsPanel = 'exchange';
   activatePanel(activeSettingsPanel);
 }
 
@@ -516,6 +514,11 @@ function renderPage(container, settings, categories, status) {
   const pc = settings.publish_config || {};
   const template = pc.template || '';
   const ai = pc.ai || {};
+  const vision = pc.vision || {};
+  const visionApiUrl = vision.api_url || 'https://openrouter.ai/api/v1';
+  const visionProvider = vision.provider === 'custom'
+    || (!vision.provider && !visionApiUrl.includes('openrouter.ai')) ? 'custom' : 'openrouter';
+  const visionModel = vision.model || 'google/gemma-4-31b-it:free';
   const fb = pc.facebook || {};
   const ap = pc.autopublish || {};
   const ag = pc.agenda || {};
@@ -677,7 +680,7 @@ function renderPage(container, settings, categories, status) {
                 <div class="form-group">
                   <label>Modelo</label>
                   <input type="text" name="ai_model" class="form-control" value="${escAttr(ai.model || 'nex-agi/nex-n2.5-mini:free')}" placeholder="nex-agi/nex-n2.5-mini:free" />
-                  <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:4px">Para importar por IA en Importar/Sincronizar, el modelo debe soportar <b>visión</b>. Probado: <code>inclusionai/ling-3.0-flash-vl</code>. Si no, usá el motor Local (OCR).</small>
+                  <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:4px">Este modelo solo se usa para generar descripciones. Importar/Sincronizar tiene un modelo de visión independiente.</small>
                 </div>
               </div>
               <div class="form-group">
@@ -689,7 +692,7 @@ function renderPage(container, settings, categories, status) {
                   (URL: <code>https://openrouter.ai/api/v1</code>, modelo: <code>nex-agi/nex-n2.5-mini:free</code>)
                   o con <a href="https://console.groq.com" target="_blank" rel="noopener">Groq</a>
                   (URL: <code>https://api.groq.com/openai/v1</code>, modelo: <code>llama-3.3-70b-versatile</code>).
-                  Los modelos <code>:free</code> de OpenRouter cambian; si fallan, elegí otro de la lista <a href="https://openrouter.ai/models?fmt=cards&order=top-weekly&q=free" target="_blank" rel="noopener">free</a>.
+                  Los modelos gratuitos de OpenRouter pueden cambiar o tener límites de uso.
                 </small>
               </div>
               <div class="form-group">
@@ -970,6 +973,57 @@ function renderPage(container, settings, categories, status) {
         </form>
       </div>
 
+      <div class="card" style="margin-top:16px">
+        <h3 style="margin:0 0 8px">IA de visión · Importar/Sincronizar</h3>
+        <p style="margin:0 0 16px;font-size:.82rem;color:var(--text-secondary)">
+          Configuración independiente de la IA que genera descripciones. Reutiliza la API key de Publicaciones,
+          pero estos cambios no modifican el modelo ni el endpoint de las descripciones. La clave debe
+          pertenecer al proveedor indicado en esta URL.
+        </p>
+        <form id="vision-config-form">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Proveedor de modelos</label>
+              <select id="vision-provider-select" name="vision_provider" class="form-control">
+                <option value="openrouter" ${visionProvider === 'openrouter' ? 'selected' : ''}>OpenRouter (catálogo dinámico)</option>
+                <option value="custom" ${visionProvider === 'custom' ? 'selected' : ''}>Otro proveedor (modelo manual)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>API URL de visión</label>
+              <input id="vision-api-url" type="url" name="vision_api_url" class="form-control"
+                value="${escAttr(visionApiUrl)}" ${visionProvider === 'openrouter' ? 'readonly' : ''} required />
+            </div>
+          </div>
+          <div id="vision-openrouter-picker" class="form-group" ${visionProvider === 'custom' ? 'hidden' : ''}>
+            <label for="vision-model-search">Buscar modelo disponible en OpenRouter</label>
+            <div class="vision-model-picker">
+              <input id="vision-model-search" type="search" class="form-control" role="combobox"
+                aria-autocomplete="list" aria-expanded="false" aria-controls="vision-model-results"
+                autocomplete="off" placeholder="Escribe free, gemma, nvidia..." value="${escAttr(visionModel)}" />
+              <input id="vision-model-id" type="hidden" name="vision_model" value="${escAttr(visionModel)}" />
+              <div id="vision-model-results" class="vision-model-results" role="listbox" hidden></div>
+            </div>
+            <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:4px">
+              Busca en tiempo real los modelos de OpenRouter que reciben imágenes. Selecciona un resultado para guardar su ID exacto.
+            </small>
+          </div>
+          <div id="vision-custom-model-field" class="form-group" ${visionProvider === 'openrouter' ? 'hidden' : ''}>
+            <label for="vision-custom-model">ID del modelo</label>
+            <input id="vision-custom-model" type="text" name="vision_custom_model" class="form-control"
+              value="${visionProvider === 'custom' ? escAttr(visionModel) : ''}" ${visionProvider === 'openrouter' ? 'disabled' : ''} />
+            <small style="color:var(--text-muted);font-size:.75rem;display:block;margin-top:4px">Para otros proveedores, introduce el ID de un modelo compatible con entrada de imágenes.</small>
+          </div>
+          <p id="vision-api-key-note" style="margin:0 0 12px;font-size:.78rem;color:var(--text-secondary)">
+            Reutiliza la API key de Publicaciones; debe pertenecer al proveedor de esta URL.
+            Los modelos gratuitos pueden tener límites y cambiar su disponibilidad.
+          </p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn--primary">Guardar configuración de visión</button>
+          </div>
+        </form>
+      </div>
+
       ${cuentasCardHTML(CUENTAS)}
 
       ${metodoTextoCardHTML(METODO)}
@@ -1046,6 +1100,160 @@ function renderPage(container, settings, categories, status) {
     });
     actualizarRangoDedupe();
   }
+
+  const providerSelect = document.getElementById('vision-provider-select');
+  const visionUrlInput = document.getElementById('vision-api-url');
+  const openRouterPicker = document.getElementById('vision-openrouter-picker');
+  const customModelField = document.getElementById('vision-custom-model-field');
+  const customModelInput = document.getElementById('vision-custom-model');
+  const modelSearch = document.getElementById('vision-model-search');
+  const modelIdInput = document.getElementById('vision-model-id');
+  const modelResults = document.getElementById('vision-model-results');
+  let modelSearchTimer = null;
+  let modelSearchSequence = 0;
+
+  const closeVisionModelResults = () => {
+    modelSearchSequence++;
+    modelResults.hidden = true;
+    modelSearch.setAttribute('aria-expanded', 'false');
+  };
+  const renderVisionModelMessage = (message, isError = false) => {
+    modelResults.replaceChildren();
+    const item = document.createElement('div');
+    item.className = `vision-model-message${isError ? ' is-error' : ''}`;
+    item.textContent = message;
+    modelResults.appendChild(item);
+    modelResults.hidden = false;
+    modelSearch.setAttribute('aria-expanded', 'true');
+  };
+  const chooseVisionModel = model => {
+    modelIdInput.value = model.id;
+    modelSearch.value = model.id;
+    closeVisionModelResults();
+  };
+  const searchVisionModels = async sequence => {
+    const query = modelSearch.value.trim();
+    if (!query) {
+      modelIdInput.value = '';
+      closeVisionModelResults();
+      return;
+    }
+    modelIdInput.value = '';
+    renderVisionModelMessage('Buscando modelos de visión disponibles...');
+    try {
+      const { models } = await api.importVisionModels(query);
+      if (sequence !== modelSearchSequence || providerSelect.value !== 'openrouter') return;
+      modelResults.replaceChildren();
+      if (!models.length) {
+        renderVisionModelMessage('No se encontraron modelos con ese criterio.');
+        return;
+      }
+      for (const model of models) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'vision-model-option';
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', 'false');
+        const label = document.createElement('span');
+        label.className = 'vision-model-option__name';
+        label.textContent = model.name;
+        const id = document.createElement('span');
+        id.className = 'vision-model-option__id';
+        id.textContent = model.id;
+        option.append(label, id);
+        if (model.free) {
+          const badge = document.createElement('span');
+          badge.className = 'vision-model-option__badge';
+          badge.textContent = 'Gratis';
+          option.appendChild(badge);
+        }
+        option.addEventListener('mousedown', event => event.preventDefault());
+        option.addEventListener('click', () => chooseVisionModel(model));
+        modelResults.appendChild(option);
+      }
+      modelResults.hidden = false;
+      modelSearch.setAttribute('aria-expanded', 'true');
+    } catch (err) {
+      if (sequence !== modelSearchSequence) return;
+      renderVisionModelMessage(err.message || 'No se pudo consultar el catálogo de OpenRouter.', true);
+    }
+  };
+
+  const setVisionProvider = () => {
+    const openRouter = providerSelect.value === 'openrouter';
+    if (openRouter) visionUrlInput.value = 'https://openrouter.ai/api/v1';
+    visionUrlInput.readOnly = openRouter;
+    openRouterPicker.hidden = !openRouter;
+    customModelField.hidden = openRouter;
+    customModelInput.disabled = openRouter;
+    customModelInput.required = !openRouter;
+    if (openRouter && !modelIdInput.value) modelSearch.value = visionModel;
+    closeVisionModelResults();
+  };
+
+  providerSelect.addEventListener('change', setVisionProvider);
+  visionUrlInput.addEventListener('input', () => {
+    if (visionUrlInput.value.trim() !== 'https://openrouter.ai/api/v1' && providerSelect.value === 'openrouter') {
+      providerSelect.value = 'custom';
+      setVisionProvider();
+    }
+  });
+  modelSearch.addEventListener('input', () => {
+    const sequence = ++modelSearchSequence;
+    clearTimeout(modelSearchTimer);
+    if (!modelSearch.value.trim()) {
+      modelIdInput.value = '';
+      closeVisionModelResults();
+      return;
+    }
+    modelIdInput.value = '';
+    renderVisionModelMessage('Buscando modelos de visión disponibles...');
+    modelSearchTimer = setTimeout(() => searchVisionModels(sequence), 250);
+  });
+  modelSearch.addEventListener('focus', () => {
+    if (modelSearch.value && modelSearch.value === modelIdInput.value) modelSearch.select();
+  });
+  modelSearch.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeVisionModelResults();
+    if (event.key === 'Enter' && !modelResults.hidden) {
+      const firstOption = modelResults.querySelector('.vision-model-option');
+      if (firstOption) {
+        event.preventDefault();
+        firstOption.click();
+      }
+    }
+    if (event.key === 'ArrowDown' && !modelResults.hidden) {
+      event.preventDefault();
+      modelResults.querySelector('.vision-model-option')?.focus();
+    }
+  });
+  modelResults.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      closeVisionModelResults();
+      modelSearch.focus();
+      return;
+    }
+    if (event.key === 'Enter' && event.target.matches('.vision-model-option')) {
+      event.preventDefault();
+      event.target.click();
+      modelSearch.focus();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    const options = [...modelResults.querySelectorAll('.vision-model-option')];
+    const index = options.indexOf(document.activeElement);
+    const next = event.key === 'ArrowDown' ? Math.min(options.length - 1, index + 1) : Math.max(0, index - 1);
+    if (options[next]) {
+      event.preventDefault();
+      options[next].focus();
+    }
+  });
+  modelSearch.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (!document.activeElement?.closest?.('.vision-model-picker')) closeVisionModelResults();
+    }, 0);
+  });
+  setVisionProvider();
 
   document.getElementById('settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1170,6 +1378,43 @@ function renderPage(container, settings, categories, status) {
       render(container);
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('vision-config-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    const provider = fd.get('vision_provider') === 'custom' ? 'custom' : 'openrouter';
+    const model = String((provider === 'custom'
+      ? fd.get('vision_custom_model')
+      : fd.get('vision_model')) || '').trim();
+    if (!model) {
+      showToast(provider === 'custom'
+        ? 'Indicá el ID del modelo de visión.'
+        : 'Busca y selecciona un modelo del catálogo de OpenRouter.', 'error');
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const res = await api.updateSettings({
+        exchange_rate: currentSettings?.exchange_rate || settings?.exchange_rate || 61000,
+        publish_config: {
+          vision: {
+            provider,
+            api_url: String(fd.get('vision_api_url') || '').trim(),
+            model,
+          },
+        },
+      });
+      currentSettings = res;
+      showToast('Configuración de visión guardada', 'success');
+      render(container);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      button.disabled = false;
     }
   });
 

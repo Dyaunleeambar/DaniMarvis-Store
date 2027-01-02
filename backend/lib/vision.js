@@ -14,6 +14,10 @@
 
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
+import { pareceSecretoValido } from './settingsMerge.js';
+
+const API_URL_VISION_DEFAULT = 'https://openrouter.ai/api/v1';
+const MODELO_VISION_DEFAULT = 'google/gemma-4-31b-it:free';
 
 const MIME_POR_EXT = {
   '.png': 'image/png',
@@ -45,6 +49,23 @@ export const PROMPT_VISION = [
   '- "nombre" debe ser corto y descriptivo, tomado de la imagen.',
   '- Si no ves ningún producto, devolvé {"productos":[]}.',
 ].join('\n');
+
+/** Resuelve la config de visión sin depender del switch/modelo de descripciones. */
+export function resolverConfiguracionVision(publishConfig = {}) {
+  const ai = publishConfig.ai || {};
+  const vision = publishConfig.vision || {};
+  if (!ai.api_key) {
+    throw new Error('Motor IA: configurá la API key compartida en Ajustes > Publicaciones.');
+  }
+  if (!pareceSecretoValido(ai.api_key)) {
+    throw new Error('La API key guardada no es válida. Volvé a configurarla en Ajustes > Publicaciones.');
+  }
+  return {
+    apiUrl: vision.api_url || API_URL_VISION_DEFAULT,
+    apiKey: ai.api_key,
+    model: vision.model || MODELO_VISION_DEFAULT,
+  };
+}
 
 /** Convierte un precio que puede venir como número o texto a número, o NaN. */
 function aNumero(valor) {
@@ -165,7 +186,7 @@ export async function extraerConVision(ruta, cfg = {}) {
     // el modelo elegido es de solo texto. Sin este mensaje, el usuario ve un 404
     // crudo del proveedor y no entiende que el problema es el modelo, no la app.
     if (response.status === 404 && /support image input|image input/i.test(errBody)) {
-      throw new Error(`El modelo "${cfg.model}" no acepta imágenes. Elegí un modelo con visión en Ajustes > Publicaciones (por ejemplo inclusionai/ling-3.0-flash-vl).`);
+      throw new Error(`El modelo "${cfg.model}" no acepta imágenes. Elegí un modelo con visión en Configuración > IA de visión (por ejemplo ${MODELO_VISION_DEFAULT}).`);
     }
     throw new Error(`El proveedor de IA respondió ${response.status}: ${errBody.slice(0, 200)}`);
   }

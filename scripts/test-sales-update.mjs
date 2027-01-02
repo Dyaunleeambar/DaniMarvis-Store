@@ -13,6 +13,7 @@ process.env.DANIMARVIS_DB = dbPath;
 process.env.DANIMARVIS_ENV_PATH = path.join(tempDir, '.env');
 
 let server;
+let closeDB = () => {};
 
 try {
   assert.equal(sumarUnidadesEntregadas([
@@ -63,7 +64,8 @@ try {
   fs.writeFileSync(dbPath, Buffer.from(legacyDb.export()));
   legacyDb.close();
 
-  const { getDB, initDB } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  const { getDB, initDB, closeDB: closeDatabase } = await import(pathToFileURL(path.join(process.cwd(), 'backend', 'db', 'database.js')));
+  closeDB = closeDatabase;
   await initDB();
 
   const db = getDB();
@@ -137,5 +139,6 @@ try {
   console.log('Ventas: migración de esquema legado, alta y actualización OK');
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
+  closeDB();
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

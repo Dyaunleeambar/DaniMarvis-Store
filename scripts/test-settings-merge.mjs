@@ -30,6 +30,7 @@ const TOKEN = 'EAA' + 'b'.repeat(50);
 function base() {
   return {
     ai: { enabled: true, api_url: 'https://openrouter.ai/api/v1', api_key: REAL, model: 'x', system_prompt: 'p' },
+    vision: { api_url: 'https://openrouter.ai/api/v1', model: 'google/gemma-4-31b-it:free' },
     facebook: { page_id: '123', access_token: TOKEN },
     master: { on: true },
     // `lote_desde` es el cursor de rotación de grupos: lo escribe el publicador
@@ -113,7 +114,29 @@ console.log('\n6. el resto de la config no se toca');
     Object.keys(r).sort().join(',') === Object.keys(base()).sort().join(','));
 }
 
-console.log('\n7. pareceSecretoValido: el filtro de la cabecera');
+console.log('\n7. los modelos de visión y descripciones se guardan por separado');
+{
+  const inicial = base();
+  const guardarDescripciones = mergePublishConfig(inicial, {
+    ai: { model: 'modelo-descripciones-nuevo' },
+  });
+  ok('guardar el modelo de descripciones conserva la config de visión',
+    JSON.stringify(guardarDescripciones.vision) === JSON.stringify(inicial.vision));
+  ok('el modelo de descripciones sí cambia',
+    guardarDescripciones.ai.model === 'modelo-descripciones-nuevo');
+
+  const guardarVision = mergePublishConfig(guardarDescripciones, {
+    vision: { model: 'nvidia/nemotron-3.5-super-vl:free' },
+  });
+  ok('cambiar visión conserva su URL al recibir un envío parcial',
+    guardarVision.vision.api_url === inicial.vision.api_url);
+  ok('cambiar visión no modifica el modelo de descripciones',
+    guardarVision.ai.model === 'modelo-descripciones-nuevo');
+  ok('el modelo de visión sí cambia',
+    guardarVision.vision.model === 'nvidia/nemotron-3.5-super-vl:free');
+}
+
+console.log('\n8. pareceSecretoValido: el filtro de la cabecera');
 {
   ok('una key real pasa', pareceSecretoValido(REAL));
   ok('un token real pasa', pareceSecretoValido(TOKEN));
@@ -126,7 +149,7 @@ console.log('\n7. pareceSecretoValido: el filtro de la cabecera');
   ok('resolverSecreto respeta el quitar', resolverSecreto({ incoming: 'x', vigente: REAL, quitar: true }) === undefined);
 }
 
-console.log('\n8. `agenda` campo por campo: el cursor de rotación sobrevive');
+console.log('\n9. `agenda` campo por campo: el cursor de rotación sobrevive');
 {
   // Lo que hace el formulario de Ajustes: manda `agenda` con tres claves y ni
   // se entera de que hay un cursor adentro. Con `{...actual, ...nuevo}` el
